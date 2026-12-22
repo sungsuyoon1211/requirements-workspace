@@ -15,3 +15,5 @@ ai-settings.json
 config.json
 performance.json
 *.log
+local-port.txt
+backups/

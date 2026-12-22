@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import math
+from functools import lru_cache
 import re
 from collections import Counter
 
@@ -18,6 +19,10 @@ contextCoverage가 부분 검색이면 전체 자료를 검토했다고 주장�
 
 def size(value):
     return len(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+
+@lru_cache(maxsize=2048)
+def indexed_terms(text):
+    return terms(text)
 
 def terms(text):
     words=re.findall(r'[a-z0-9_]+|[가-힣]+',text.lower())
@@ -41,6 +46,15 @@ def prior_history(item,sessions):
     if not chain:
         for i,m in enumerate(item.get('carryMessages',[])):
             rows.append({'origin':'conversation','locator':item['id']+':carry:'+str(i),'role':m.get('role'),'text':m.get('text','')})
+    for key in item.get('relatedSessions',[]):
+        while key and key not in seen:
+            if key not in by_id: complete=False;break
+            seen.add(key);session=by_id[key]
+            for i,m in enumerate(session.get('messages',[])):
+                rows.append(dict(origin='conversation',locator=key+':'+str(i),role=m['role'],text=m['text']))
+            if session.get('result'):
+                rows.append(dict(origin='conversation',locator=key+':draft',role='assistant',text=json.dumps(session['result'],ensure_ascii=False)))
+            key=session.get('continuedFrom')
     return rows,complete
 
 def pack(context,item,sessions,budget=DEFAULT_BUDGET,force_retrieval=False):
@@ -55,12 +69,21 @@ def pack(context,item,sessions,budget=DEFAULT_BUDGET,force_retrieval=False):
         documents.append({'origin':'requirement','locator':req['id'],'version':req.get('version'),'status':req.get('status'),'text':json.dumps(req,ensure_ascii=False)})
     # Small contexts stay exact, including ancestor messages that the old carry mechanism lost.
     original['conversation']=[{'role':r['role'],'text':r['text'],'locator':r['locator']} for r in prior]+conversation
+    for source in original['sources']:
+        if 'offset' in source:
+            source['start']=source.pop('offset')
+            source['end']=source['start']+len(source['text'])
     original_size=size(original)
-    if original_size+2000<=budget and not force_retrieval:
+    if original_size+2000<=budget and not force_retrieval and not any('offset' in s for s in context['sources']):
         original['contextCoverage']={'mode':'full','ancestorChainComplete':complete,'inputBytes':original_size,'budgetBytes':budget,'omittedChunks':0}
         return original
     packed['conversation']=recent
     packed['sources']=[];packed['existingRequirements']=[];packed['retrievedContext']=[]
+    # Older turns may be indexed when even eight messages cannot fit.
+    while size(packed)>budget-4000 and len(packed['conversation'])>1:
+        pos=len(conversation)-len(packed['conversation'])
+        m=packed['conversation'].pop(0)
+        documents.append(dict(origin='conversation',locator=item['id']+':'+str(pos),role=m['role'],text=m['text']))
     # Exact current draft, base requirement, project rules and latest answer are never clipped.
     query=terms(conversation[-1]['text']+' '+(conversation[-2]['text'] if len(conversation)>1 else '')+' '+str((context.get('previousDraft') or {}).get('draft',{}).get('title','')))
     chunks=[]
@@ -69,8 +92,9 @@ def pack(context,item,sessions,budget=DEFAULT_BUDGET,force_retrieval=False):
         for start in range(0,len(text),CHUNK-OVERLAP):
             part=text[start:start+CHUNK]
             row={k:v for k,v in doc.items() if k!='text'}
-            row.update(start=start,end=start+len(part),text=part,digest=hashlib.sha256(part.encode()).hexdigest()[:16])
-            chunks.append((row,terms(part)))
+            offset=context['sources'][0].get('offset',0) if doc['origin']=='source' else 0
+            row.update(start=start+offset,end=start+offset+len(part),text=part,digest=hashlib.sha256(part.encode()).hexdigest()[:16])
+            chunks.append((row,indexed_terms(part)))
     frequency=Counter(t for _,tokens in chunks for t in query & tokens)
     ranked=sorted(enumerate(chunks),key=lambda pair:(sum(math.log(1+len(chunks)/(1+frequency[t])) for t in query & pair[1][1]),pair[0]),reverse=True)
     used=size(packed)+2500;selected=[];seen=set()

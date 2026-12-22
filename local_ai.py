@@ -93,9 +93,14 @@ def executable(provider):
     found=shutil.which(name+'.exe' if os.name=='nt' else name)
     if found: return found
     home=Path.home()
-    choices=[home/'.local/bin'/f'{name}.exe',home/'.cargo/bin'/f'{name}.exe']
+    suffix='.exe' if os.name=='nt' else ''
+    choices=[home/'.local/bin'/f'{name}{suffix}',home/'.cargo/bin'/f'{name}{suffix}',
+             Path('/opt/homebrew/bin')/name,Path('/usr/local/bin')/name]
+    if provider=='codex' and os.name!='nt':
+        choices += [Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'),
+                    Path('/Applications/Codex.app/Contents/Resources/codex')]
     if provider=='codex': choices+=sorted((home/'AppData/Local/OpenAI/Codex/bin').glob('*/codex.exe'),key=lambda p:p.stat().st_mtime,reverse=True)
-    return next((str(p) for p in choices if p.is_file()),None)
+    return next((str(p) for p in choices if p.is_file() and os.access(p,os.X_OK)),None)
 
 def available():
     return [{'id':p,'name':label,'installed':bool(executable(p))} for p,label in [('codex','Codex'),('claude','Claude Code')]]
@@ -127,7 +132,16 @@ def invoke(provider,context,prompt,schema,Problem,model=''):
         def context_limit(value):
             return any(t in str(value).lower() for t in ['context_length_exceeded','maximum context length','context window exceeded','prompt is too long','prompt too long'])
         if proc.returncode:
-            if context_limit(getattr(proc,'stderr','')+' '+getattr(proc,'stdout','')): raise Problem('AI 컨텍스트 한도를 초과했습니다.',502)
+            diagnostic=(getattr(proc,'stderr','')+' '+getattr(proc,'stdout','')).lower()
+            if context_limit(diagnostic): raise Problem('AI 컨텍스트 한도를 초과했습니다.',502)
+            if any(t in diagnostic for t in ['operation not permitted','failed to initialize state runtime','unable to open database file']):
+                raise Problem('AI 실행 권한이 차단되었습니다. 요건 작업실 서버를 종료한 뒤 바탕화면의 요건 작업실.command를 직접 실행해 주세요.',503)
+            if any(t in diagnostic for t in ['not logged in','unauthorized','authentication','401']):
+                raise Problem('AI 로그인 인증에 실패했습니다. 선택한 AI의 공식 로그인 후 다시 연결해 주세요.',502)
+            if any(t in diagnostic for t in ['model_not_found','unsupported model','does not exist','not supported with']):
+                raise Problem('선택한 모델을 사용할 수 없습니다. AI 기본 모델로 변경하거나 계정에서 허용된 모델을 선택해 주세요.',502)
+            if any(t in diagnostic for t in ['usage limit','rate limit','quota','429']):
+                raise Problem('AI 사용 한도에 도달했습니다. 선택한 계정의 사용 한도를 확인해 주세요.',502)
             raise Problem('AI 호출에 실패했습니다. 선택한 CLI의 로그인·사용 한도·업데이트 상태를 확인하세요.',502)
         try:
             if provider=='codex': return json.loads(output.read_text(encoding='utf-8'))
@@ -137,3 +151,4 @@ def invoke(provider,context,prompt,schema,Problem,model=''):
                 raise ValueError()
             return result['structured_output']
         except (ValueError,OSError,KeyError,TypeError): raise Problem('AI의 구조화 응답을 읽지 못했습니다. CLI를 업데이트하고 다시 연결해 주세요.',502)
+

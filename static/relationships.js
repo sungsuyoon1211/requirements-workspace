@@ -27,13 +27,19 @@ function impactFor(item,all){
   for(const link of item.relations||[])if(link.status==='확인'&&link.requirementId===r.id)add(r,link.type==='선행 필요'?'현재 요건의 선행 요건':'직접 연결된 요건');
   for(const link of r.relations||[])if(link.status==='확인'&&link.requirementId===item.id)add(r,link.type==='선행 필요'?'현재 요건을 필요로 하는 후속 요건':'이 요건을 관련 요건으로 연결함');
   const shared=[...new Set((r.dataUses||[]).filter(d=>d.status==='확인'&&mine.has(dataKey(d.name))).map(d=>d.name))];
-  if(shared.length)add(r,'같은 데이터 사용: '+shared.join(', '));
+  if(shared.length){
+   add(r,'같은 데이터 사용: '+shared.join(', '));
+   for(const d of item.dataUses||[])if(d.status==='확인'&&['삭제','변경'].includes(d.operation)){
+    for(const other of r.dataUses||[])if(other.status==='확인'&&dataKey(other.name)===dataKey(d.name))add(r,d.name+' '+d.operation+' 시 '+other.operation+' 동작 재검토');
+   }
+  }
+  for(const edge of r.relations||[])if(edge.status==='확인'&&edge.requirementId===item.id&&edge.targetVersion<item.version)add(r,'기준 v'+edge.targetVersion+' 이후 변경됨 · 후속 검수 필요');
   const targets=[...new Set((r.interfaces||[]).filter(i=>systems.has(dataKey(i.target))).map(i=>i.target))];if(targets.length)add(r,'같은 연동 대상: '+targets.join(', '));
  }
  // Propagate only along confirmed prerequisite edges; cycles are guarded in both layers.
  const queue=[...found.keys(),...(item.id?[item.id]:[])],visited=new Set(queue);
  for(let i=0;i<queue.length;i++)for(const r of peers)if((r.relations||[]).some(e=>e.status==='확인'&&e.type==='선행 필요'&&e.requirementId===queue[i])&&!visited.has(r.id)){
-  visited.add(r.id);queue.push(r.id);add(r,'연결된 요건의 후속 요건 · 간접 영향 후보');
+  visited.add(r.id);queue.push(r.id);add(r,'간접 영향 · '+(all.find(x=>x.id===queue[i])?.title||queue[i])+'의 후속 요건');
  }
  return [...found.values()];
 }
