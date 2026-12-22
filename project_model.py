@@ -1,5 +1,6 @@
 """Project workspaces and proportional requirement completion rules."""
 import hashlib
+from functools import lru_cache
 import json
 import os
 import re
@@ -15,12 +16,29 @@ def legacy_id(name):
 def requirement_folders(archive):
     return list(archive.glob('REQ-*'))+list(archive.glob('projects/PRJ-*/REQ-*'))
 
+@lru_cache(maxsize=512)
+def _snapshot(path,mtime,size,inode):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+def snapshot(path):
+    # Immutable versions and atomically replaced files only. Callers must not mutate.
+    stat=path.stat()
+    return _snapshot(path,stat.st_mtime_ns,stat.st_size,stat.st_ino)
+
+def latest(archive,pid=None):
+    folders=(requirement_folders(archive) if not pid else
+             list((archive/'projects'/pid).glob('REQ-*'))+list(archive.glob('REQ-*')))
+    for folder in folders:
+        if not re.fullmatch('REQ-[A-F0-9]{12}',folder.name): continue
+        path=max(folder.glob('v[0-9][0-9][0-9][0-9][0-9][0-9]/requirement.json'),default=None)
+        if not path: continue
+        item=snapshot(path).copy()
+        item.setdefault('projectId',legacy_id(item.get('project') or '미분류 프로젝트'))
+        if not pid or item['projectId']==pid: yield item
+
 def projects(store):
     result={}
-    for folder in requirement_folders(store.archive()):
-        versions=sorted(folder.glob('v[0-9][0-9][0-9][0-9][0-9][0-9]/requirement.json'))
-        if not versions: continue
-        item=json.loads(versions[-1].read_text(encoding='utf-8'))
+    for item in latest(store.archive()):
         name=item.get('project') or '미분류 프로젝트'
         pid=item.get('projectId') or legacy_id(name)
         result.setdefault(pid,{'id':pid,'name':name,'version':0,'defaultOwner':item['owner'],'description':'기존 요건에서 연결한 프로젝트','commonRules':'','qualityCriteria':'','legacy':True})
@@ -29,6 +47,16 @@ def projects(store):
         if versions:
             item=json.loads(versions[-1].read_text(encoding='utf-8'));result[item['id']]=item
     return sorted(result.values(),key=lambda p:p['name'])
+
+def access(project,user):
+    if user['role']=='admin': return 'admin'
+    roles=project.get('roles')
+    return 'edit' if roles is None else roles.get(user['username'],'none')
+
+def authorize(project,user,write,Problem):
+    role=access(project,user)
+    if role=='none' or (write and role=='view'):
+        raise Problem('이 프로젝트의 접근 권한을 확인하세요.',403)
 
 def save_project(store,payload,user,pid,Problem,atomic_json,now):
     all_projects=projects(store)
@@ -40,6 +68,12 @@ def save_project(store,payload,user,pid,Problem,atomic_json,now):
         value=payload.get(key,'')
         if not isinstance(value,str): raise Problem('프로젝트 입력 형식을 확인해 주세요.')
         item[key]=value.strip()
+    roles=payload.get('roles',(old or {}).get('roles'))
+    if roles is not None:
+        members={u['username'] for u in store.config()['users']}
+        if not isinstance(roles,dict) or any(k not in members or v not in ('edit','view','none') for k,v in roles.items()):
+            raise Problem('프로젝트 권한을 확인하세요.')
+        item['roles']=roles
     if not item['name']: raise Problem('프로젝트 이름을 입력해 주세요.')
     if item['defaultOwner'] not in [u['username'] for u in store.config()['users']]: raise Problem('기본 담당자를 선택해 주세요.')
     if any(p['id']!=pid and p['name']==item['name'] for p in all_projects): raise Problem('같은 이름의 프로젝트가 있습니다.')
@@ -106,7 +140,9 @@ def readiness(item):
     for key in ['relations','dataUses']:
         if any(r.get('status')!='확인' for r in item.get(key,[])): add('제안된 요건·데이터 연결을 확인하거나 제외해 주세요.',key)
     for key,label in [('title','필요한 기능'),('need','필요한 이유'),('flow','언제 어떻게 동작하는지'),('expected','완료 기준')]:
-        if not str(item.get(key,'')).strip(): add(label+'를 적어 주세요.',key)
+        value=str(item.get(key,'')).strip()
+        if not value or re.fullmatch(r'(미정|미작성|추후 협의|확인 필요|모르겠어요|tbd|todo|미확정|미입력|없음|[-?.…]+)[.!?]*',value,re.I):
+            add(label+'를 구체적으로 적어 주세요.',key)
     for key,label in [('exceptions','예외 상황'),('interfaces','다른 시스템 연결'),('policy','아직 정하지 못한 정책')]:
         answer=item.get('questions',{}).get(key,'모르겠어요')
         if answer=='모르겠어요': add(label+'을 담당자와 확인해 주세요.','q_'+key)

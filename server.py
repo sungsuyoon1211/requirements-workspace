@@ -18,6 +18,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import project_model
 import ai_guide
+import interview
+import backup
 from shared_lock import SharedLock
 
 ROOT = Path(__file__).resolve().parent
@@ -232,6 +234,11 @@ def markdown(item):
     if item.get('schemaVersion')==2:
         for key,label in [('kind','요건 유형'),('expected','완료 기준'),('exceptionDetail','예외 처리'),('policyDetail','정책 질문'),('relations','연결된 요건'),('dataUses','데이터 사용 관계'),('questions','확인 질문'),('projectSnapshot','적용한 프로젝트 공통 기준'),('verification','검수 결과')]:
             lines += ['## '+label,json.dumps(item.get(key),ensure_ascii=False,indent=2),'']
+    if item.get('restoredFrom'): lines += ['## 복원 기준','v'+str(item['restoredFrom'])]
+    for root,link in item.get('guideLinks',{}).items():
+        lines += ['## 인터뷰 근거', f"{root} · {link['id']} · 응답 {link['turn']} · {link['level']} · 반영 v{link['version']}"]
+        for e in link['citations']:
+            lines += [f"- {e['name']} ({e['sourceId']}, {e['start']}–{e['end']}) · {e['quote']}", '  SHA256 '+e['digest']]
     return '\n'.join(lines)
 
 class Store:
@@ -265,6 +272,14 @@ class Store:
         if len(matches)>1: raise Problem('중복된 요건 폴더를 확인해 주세요.',409)
         return matches[0] if matches else old
 
+    def authorize(self,pid,user,write=False):
+        project=next((p for p in project_model.projects(self) if p['id']==pid),None)
+        if project: project_model.authorize(project,user,write,Problem)
+
+    def visible(self,user):
+        return [dict(p,myAccess=project_model.access(p,user)) for p in project_model.projects(self)
+                if project_model.access(p,user)!='none']
+
     def project_payload(self,payload):
         project=next((p for p in project_model.projects(self) if p['id']==payload.get('projectId')),None)
         if not project: raise Problem('프로젝트를 먼저 선택해 주세요.')
@@ -283,23 +298,33 @@ class Store:
         item['readiness']=readiness(item)
         return item
 
-    def list(self):
-        archive = self.archive()
-        if not archive.is_dir():
-            raise Problem('아카이브 경로에 연결할 수 없습니다. 관리자에게 문의해 주세요.', 503)
-        return sorted([self.get(p.name) for p in project_model.requirement_folders(archive) if p.is_dir() and re.fullmatch(r'REQ-[A-F0-9]{12}', p.name) and self.versions(p.name)], key=lambda i:i['updatedAt'], reverse=True)
+    def list(self,pid=None):
+        archive=self.archive()
+        if not archive.is_dir(): raise Problem('아카이브 경로에 연결할 수 없습니다. 관리자에게 문의해 주세요.',503)
+        return sorted((dict(r,readiness=readiness(r)) for r in project_model.latest(archive,pid)),key=lambda r:r['updatedAt'],reverse=True)
 
     def save(self, payload, user, rid=None):
         with self.lock:
             old = self.get(rid) if rid else None
+            if old: self.authorize(old['projectId'],user,True)
+            if payload.get('schemaVersion')!=2:
+                self.authorize(project_model.legacy_id(payload.get('project','').strip()),user,True)
             if old and payload.get('version') != old['version']:
                 raise Problem('다른 담당자가 먼저 수정했습니다. 내용을 복사한 뒤 다시 열어 주세요.', 409)
             if old and old.get('schemaVersion')==2 and payload.get('schemaVersion')!=2:
                 raise Problem('최신 프로젝트 화면에서 수정해 주세요.')
             if payload.get('schemaVersion')==2:
                 payload=self.project_payload(payload)
+                project_model.authorize(payload['projectSnapshot'],user,True,Problem)
                 if old and old['projectId']!=payload['projectId']: raise Problem('기존 요건의 소속 프로젝트를 임의로 변경할 수 없습니다.')
             item = validate(payload, self.config()['users'])
+            if item.get('schemaVersion')==2:
+                baseline=old
+                if payload.get('restoreVersion') is not None:
+                    if user['role']!='admin' or not old: raise Problem('관리자만 복원할 수 있습니다.',403)
+                    baseline=self.get(rid,int(payload['restoreVersion']))
+                    item['restoredFrom']=baseline['version']
+                interview.attach(self,item,baseline,payload.get('guideRef'),user,Problem)
             project_model.validate_relations(self,item,rid,Problem)
             was_signed = bool(old and (old.get('signoff') or old.get('everSigned')))
             if was_signed and not all(item[k] for k in ['changeReason','changeImpact','changeApprover']):
@@ -348,6 +373,12 @@ class Store:
                 if stage.exists():
                     shutil.rmtree(stage)
             item['readiness']=readiness(item)
+            try:
+                backup.create(self,daily=True)
+                self.backup_error=False
+            except (OSError,ValueError,zipfile.BadZipFile,RuntimeError):
+                self.backup_error=True
+                item['backupWarning']=True
             return item
 
 class Handler(BaseHTTPRequestHandler):
@@ -374,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem('JSON 요청이 필요합니다.', 415)
         size = int(self.headers.get('Content-Length','0'))
         content_path = urlsplit(self.path).path
-        content_request = content_path.startswith(('/api/requirements', '/api/projects/')) or content_path == '/api/projects'
+        content_request = content_path.startswith(('/api/requirements', '/api/projects/')) or content_path in ['/api/projects','/api/check']
         limit = None if content_request else 1_000_000
         if size <= 0 or (limit is not None and size > limit):
             raise Problem('요청 크기를 확인해 주세요.', 413)
@@ -397,6 +428,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
+        if self.command=='GET' and path=='/review.js':
+            return self.send((ROOT/'static/review.js').read_bytes(),kind='text/javascript; charset=utf-8')
         if self.command == 'GET' and path in ['/', '/app.js', '/style.css', '/design.css', '/guide-polish.css', '/guidance.js', '/workspace.js', '/ai-guide.js', '/relationships.js', '/PretendardVariable.woff2']:
             name, kind = {'/':('index.html','text/html; charset=utf-8'), '/app.js':('app.js','text/javascript; charset=utf-8'), '/style.css':('style.css','text/css; charset=utf-8'), '/design.css':('design.css','text/css; charset=utf-8'), '/guide-polish.css':('guide-polish.css','text/css; charset=utf-8'), '/guidance.js':('guidance.js','text/javascript; charset=utf-8'), '/workspace.js':('workspace.js','text/javascript; charset=utf-8'), '/ai-guide.js':('ai-guide.js','text/javascript; charset=utf-8'), '/relationships.js':('relationships.js','text/javascript; charset=utf-8'), '/PretendardVariable.woff2':('PretendardVariable.woff2','font/woff2')}[path]
             return self.send((ROOT/'static'/name).read_bytes(), kind=kind)
@@ -430,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                     ATTEMPTS.pop(ip,None)
                 token = secrets.token_urlsafe(32)
                 csrf = secrets.token_urlsafe(32)
+                for expired in [k for k,v in list(SESSIONS.items()) if v['expires']<time.time()]: SESSIONS.pop(expired,None)
                 SESSIONS[token] = {'username':user['username'], 'expires':time.time()+28800, 'csrf':csrf}
                 secure = '; Secure' if self.server.secure_cookie else ''
                 return self.send({'user':user_public(user),'csrf':csrf},headers={'Set-Cookie':f'session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800{secure}'})
@@ -465,13 +499,47 @@ class Handler(BaseHTTPRequestHandler):
                     probe.write_text('write-test',encoding='utf-8'); probe.unlink()
                     config['archive']=str(folder); atomic_json(store.config_file,config)
             return self.send({'archive':str(store.archive()), 'connected':store.archive().is_dir()})
+        if path=='/api/backups':
+            self.admin(user)
+            return backup.route(self,store,body,Problem)
+        scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
+        if scoped:
+            store.authorize(scoped[1],user,self.command!='GET')
         if path.startswith('/api/ai/') or re.fullmatch(r'/api/projects/PRJ-[A-F0-9]{12}/guide/.*',path):
             return ai_guide.route(self,path,body,user,store,Problem,atomic_json,now,store.lock)
         if path == '/api/check' and self.command == 'POST':
-            if body.get('schemaVersion')==2: body=store.project_payload(body)
+            if 'checkId' in body:
+                with store.lock:
+                    cache=sess.get('check',{})
+                    if not body.get('full') and (body['checkId']!=cache.get('id') or body.get('prev')!=cache.get('rev')):
+                        return self.send({'resync':True})
+                    fields={} if body.get('full') else cache['fields'].copy()
+                    fields.update(body['changes'])
+                    sess['check']={'id':body['checkId'],'rev':body['rev'],'fields':fields}
+                    body=fields
+            if body.get('schemaVersion')==2:
+                body=store.project_payload(body)
+                project_model.authorize(body['projectSnapshot'],user,False,Problem)
             return self.send(readiness(body))
+        if path == '/api/catalog' and self.command=='GET':
+            return self.send([dict(p,count=sum(1 for r in project_model.latest(store.archive(),p['id']))) for p in store.visible(user)])
+        browse=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/requirements',path)
+        if browse and self.command=='GET':
+            from urllib.parse import parse_qs
+            query=parse_qs(urlsplit(self.path).query).get('q',[''])[0].casefold()
+            fields='id title projectId version owner status kind nextAction due questions priority updatedAt'.split()
+            result=[]
+            for r in project_model.latest(store.archive(),browse[1]):
+                if query and query not in json.dumps(r,ensure_ascii=False).casefold(): continue
+                row={k:r.get(k) for k in fields}
+                row.update(need=r.get('need','')[:240],source=r.get('source',''),guideRoots=list(r.get('guideLinks',{})),
+                    decisions=[{k:d[k] for k in ('id','question','owner','due','status')} for d in r.get('decisions',[]) if d['status']=='미정'],
+                    relations=r.get('relations',[]),dataUses=r.get('dataUses',[]),interfaces=[{'target':x['target']} for x in r.get('interfaces',[])],
+                    summary=True)
+                result.append(row)
+            return self.send(sorted(result,key=lambda r:r['updatedAt'],reverse=True))
         if path == '/api/projects':
-            if self.command=='GET': return self.send(project_model.projects(store))
+            if self.command=='GET': return self.send([p for p in project_model.projects(store) if project_model.access(p,user)!='none'])
             if self.command=='POST':
                 self.admin(user)
                 with store.lock: return self.send(project_model.save_project(store,body,user,None,Problem,atomic_json,now),201)
@@ -481,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
             with store.lock:
                 if not any(p['id']==project_id for p in project_model.projects(store)):
                     raise Problem('프로젝트를 찾을 수 없습니다.',404)
-                items=[r for r in store.list() if r.get('projectId')==project_id]
+                items=store.list(project_id)
             if not items: raise Problem('다운로드할 저장된 요건이 없습니다.',404)
             output=io.BytesIO()
             with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
@@ -494,13 +562,16 @@ class Handler(BaseHTTPRequestHandler):
             self.admin(user)
             with store.lock: return self.send(project_model.save_project(store,body,user,project_match[1],Problem,atomic_json,now))
         if path == '/api/requirements':
-            if self.command == 'GET': return self.send(store.list())
+            if self.command == 'GET':
+                allowed={p['id'] for p in store.visible(user)}
+                return self.send([r for r in store.list() if r['projectId'] in allowed])
             if self.command == 'POST': return self.send(store.save(body,user),201)
         match=re.fullmatch(r'/api/requirements/(REQ-[A-F0-9]{12})(?:/(history|export)(?:/(\d+))?)?',path)
         if match:
             rid, action, ver=match.groups()
             if self.command == 'PUT' and not action: return self.send(store.save(body,user,rid))
             if self.command == 'GET':
+                store.authorize(store.get(rid)['projectId'],user)
                 if action == 'history':
                     return self.send([read_json(p/'requirement.json') for p in reversed(store.versions(rid))])
                 item=store.get(rid,int(ver) if ver else None)
