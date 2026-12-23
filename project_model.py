@@ -1,5 +1,6 @@
 """Project workspaces and proportional requirement completion rules."""
 import hashlib
+import ontology
 from functools import lru_cache
 import json
 import os
@@ -87,6 +88,7 @@ def save_project(store,payload,user,pid,Problem,atomic_json,now):
 
 def normalize(payload,item,Problem):
     item['schemaVersion']=2
+    item['nodeType']=payload.get('nodeType','요건')
     for key,fields in {'relations':['requirementId','type','reason','status'], 'dataUses':['name','operation','description','status']}.items():
         rows=payload.get(key,[])
         if not isinstance(rows,list): raise Problem('연결 정보는 목록이어야 합니다.')
@@ -101,7 +103,7 @@ def normalize(payload,item,Problem):
                 entry[field]=value.strip()
             if entry['status'] not in ['제안','확인']: raise Problem('연결 정보의 확인 상태를 선택해 주세요.')
             if key=='relations':
-                if not re.fullmatch(r'REQ-[A-F0-9]{12}',entry['requirementId']) or entry['type'] not in ['선행 필요','관련']: raise Problem('연결할 요건과 관계를 선택해 주세요.')
+                if not re.fullmatch(r'REQ-[A-F0-9]{12}',entry['requirementId']) or entry['type'] not in ontology.TYPES: raise Problem('연결할 요건과 관계를 선택해 주세요.')
                 version=row.get('targetVersion',0)
                 if not isinstance(version,int) or isinstance(version,bool) or version<0: raise Problem('연결 버전을 확인해 주세요.')
                 entry['targetVersion']=version
@@ -167,23 +169,13 @@ def readiness(item):
 
 def validate_relations(store,item,rid,Problem):
     """References are real project-local IDs; version stamps survive later edits."""
-    if not item.get('relations'): return
-    all_items={r['id']:r for r in store.list()}
+    if item.get('schemaVersion')!=2:return
+    all_items={r['id']:r for r in latest(store.archive(),item['projectId'])}
     for relation in item['relations']:
         target=all_items.get(relation['requirementId'])
         if not target or target.get('projectId')!=item.get('projectId'): raise Problem('같은 프로젝트에 등록된 요건만 연결할 수 있습니다.')
         if target['id']==rid: raise Problem('자기 자신을 선행 요건으로 연결할 수 없습니다.')
         if relation['targetVersion']>target['version']: raise Problem('연결 대상 버전이 올바르지 않습니다.')
         if not relation['targetVersion']: relation['targetVersion']=target['version']
-    # A confirmed prerequisite chain cannot lead back to this requirement.
-    if rid:
-        all_items[rid]=item
-        visited=set()
-        def visit(node,path):
-            if node in path: raise Problem('선행 요건이 서로 순환합니다. 연결 방향을 확인해 주세요.')
-            if node in visited: return
-            for edge in all_items.get(node,{}).get('relations',[]):
-                if edge['type']=='선행 필요' and edge['status']=='확인': visit(edge['requirementId'],path|{node})
-            visited.add(node)
-        visit(rid,set())
-
+    all_items[rid or 'new']=item
+    ontology.validate(all_items,Problem)

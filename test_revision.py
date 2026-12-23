@@ -127,3 +127,19 @@ class RevisionTests(system.unittest.TestCase):
         self.req('/requirements/'+saved['id']+'/history',expect=403)
         self.req('/projects/'+p['id']+'/export',expect=403)
 
+
+    def test_rule_graph(self):
+        base,r=self.project()
+        def edge(x,t):
+            return dict(requirementId=x['id'],type=t,status='확인',reason='회의록 A')
+        rule=self.req('/requirements','POST',dict(r,title='승인',nodeType='규칙'),201)
+        sub=self.req('/requirements','POST',dict(r,title='환불 승인',nodeType='규칙',relations=[edge(rule,'상위 규칙')]),201)
+        self.req('/requirements/'+rule['id'],'PUT',dict(rule,relations=[edge(sub,'상위 규칙')]),400)
+        self.req('/requirements/'+rule['id'],'PUT',dict(rule,nodeType='업무'),400)
+        req=self.req('/requirements','POST',dict(r,relations=[edge(sub,'적용 규칙'),edge(rule,'예외 규칙')]),201)
+        wiki=self.req('/projects/'+r['projectId']+'/wiki')
+        node=wiki['nodes'][req['id']]
+        self.assertEqual(len(node['paths']),3)
+        self.assertTrue(any('겹침' in x for x in node['issues']))
+        self.assertIn(req['id'],wiki['pages'][sub['id']+'.md'])
+        self.assertIn('회의록 A',wiki['pages'][req['id']+'.md'])

@@ -9,9 +9,9 @@ repeatCard=function(kind,row){
  const status=select('검토 상태','status',['제안','확인'],row.status||'제안');
  let fields;
  if(kind==='relations'){
-  const options=[{value:'',label:'연결할 요건 선택'},...localReqs().filter(r=>r.id!==active.id).map(r=>({value:r.id,label:r.title+' · '+r.id}))];
+  const options=[{value:'',label:'연결할 요건 선택'},...localReqs().filter(r=>r.id!==active.id).map(r=>({value:r.id,label:(r.nodeType||'요건')+' · '+r.title+' · '+r.id}))];
   if(row.requirementId&&!options.some(x=>x.value===row.requirementId))options.push({value:row.requirementId,label:'확인할 수 없는 요건 · '+row.requirementId});
-  fields=select('연결할 요건','requirementId',options,row.requirementId||'')+select('현재 요건과의 관계','type',['선행 필요','관련'],row.type||'선행 필요')+area('연결 이유','reason',row.reason||'')+status+`<input type="hidden" name="targetVersion" value="${Number(row.targetVersion)||0}">`;
+  fields=select('연결할 요건','requirementId',options,row.requirementId||'')+select('현재 요건과의 관계','type',['선행 필요','관련','상위 업무','상위 요건','상위 규칙','적용 규칙','예외 규칙','충돌'],row.type||'선행 필요')+area('연결 이유','reason',row.reason||'')+status+`<input type="hidden" name="targetVersion" value="${Number(row.targetVersion)||0}">`;
  }else fields=`<label>데이터 이름<input name="name" list="project-data-names" value="${esc(row.name||'')}" placeholder="예: 회원, 주문, 결제"><span class="field-guide">같은 데이터는 목록에서 같은 이름을 선택하세요. 실제 고객 정보는 입력하지 마세요.</span></label>`+select('이 요건에서 하는 일','operation',['생성','조회','변경','삭제'],row.operation||'조회')+area('사용 내용','description',row.description||'')+status;
  return `<div class="repeat-card" data-kind="${kind}"><div class="row spread"><strong>${defs[kind].title}</strong><button type="button" class="quiet" data-remove>항목 삭제</button></div><div class="grid2">${fields}</div></div>`;
 };
@@ -24,8 +24,8 @@ function impactFor(item,all){
  const mine=new Set((item.dataUses||[]).filter(d=>d.status==='확인').map(d=>dataKey(d.name)));
  const systems=new Set((item.interfaces||[]).map(i=>dataKey(i.target)).filter(Boolean));
  for(const r of peers){
-  for(const link of item.relations||[])if(link.status==='확인'&&link.requirementId===r.id)add(r,link.type==='선행 필요'?'현재 요건의 선행 요건':'직접 연결된 요건');
-  for(const link of r.relations||[])if(link.status==='확인'&&link.requirementId===item.id)add(r,link.type==='선행 필요'?'현재 요건을 필요로 하는 후속 요건':'이 요건을 관련 요건으로 연결함');
+  for(const link of item.relations||[])if(link.status==='확인'&&link.requirementId===r.id)add(r,'현재 항목 → '+link.type);
+  for(const link of r.relations||[])if(link.status==='확인'&&link.requirementId===item.id)add(r,'이 항목을 '+link.type+' 대상으로 참조');
   const shared=[...new Set((r.dataUses||[]).filter(d=>d.status==='확인'&&mine.has(dataKey(d.name))).map(d=>d.name))];
   if(shared.length){
    add(r,'같은 데이터 사용: '+shared.join(', '));
@@ -38,7 +38,7 @@ function impactFor(item,all){
  }
  // Propagate only along confirmed prerequisite edges; cycles are guarded in both layers.
  const queue=[...found.keys(),...(item.id?[item.id]:[])],visited=new Set(queue);
- for(let i=0;i<queue.length;i++)for(const r of peers)if((r.relations||[]).some(e=>e.status==='확인'&&e.type==='선행 필요'&&e.requirementId===queue[i])&&!visited.has(r.id)){
+ for(let i=0;i<queue.length;i++)for(const r of peers)if((r.relations||[]).some(e=>e.status==='확인'&&['선행 필요','상위 업무','상위 요건','상위 규칙','적용 규칙','예외 규칙'].includes(e.type)&&e.requirementId===queue[i])&&!visited.has(r.id)){
   visited.add(r.id);queue.push(r.id);add(r,'간접 영향 · '+(all.find(x=>x.id===queue[i])?.title||queue[i])+'의 후속 요건');
  }
  return [...found.values()];
@@ -53,7 +53,11 @@ edit=function(item={}){
  const names=[...new Set(localReqs().flatMap(r=>(r.dataUses||[]).map(d=>d.name)))];
  const section=document.createElement('details');section.id='connections-panel';
  section.innerHTML=`<summary>연결된 요건·데이터와 변경 영향 <span class="muted">AI 제안을 확인하고 저장해요</span></summary><div class="section formstack"><div class="info">예: 회원가입은 회원 데이터를 생성하고, 로그인은 같은 회원 데이터를 조회합니다. 필요한 관계만 추가하세요. 제안은 확인으로 바꿔야 영향도에 반영됩니다.</div><h3>어떤 요건과 연결되나요?</h3><p class="help">선행 필요: 현재 요건이 선택한 요건을 필요로 합니다. 관련: 함께 검토할 관계입니다.</p>${structuredRows('relations',item.relations)}<h3>어떤 데이터를 사용하나요?</h3><datalist id="project-data-names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>${structuredRows('dataUses',item.dataUses)}<h3>변경할 때 함께 검토할 요건</h3><div id="connection-impact"></div><button type="button" id="refresh-impact">현재 입력으로 영향 확인</button></div>`;
+ const picker=document.createElement('div');
+ picker.innerHTML=select('업무 위키 분류','nodeType',['요건','업무','규칙'],item.nodeType||'요건')+'<p class="help">하위 항목에서 상위 업무·요건·규칙을 연결하세요. 적용되는 규칙과 예외는 근거를 적고 확인으로 바꿔 주세요.</p>';
+ $('[name=kind]',form).closest('label').before(picker);
  $('#ws-ready').before(section);
+ if(projectNow()?.myAccess==='view')form.querySelectorAll('input,select,textarea,[data-add],[data-remove]').forEach(el=>el.disabled=true);
  const render=()=>{$('#connection-impact').innerHTML=connectionImpactHtml(editorValues())};render();$('#refresh-impact').onclick=render;
  form.addEventListener('change',e=>{if(e.target.name==='requirementId'){const stamp=e.target.closest('.repeat-card').querySelector('[name=targetVersion]');stamp.value='0'}if(e.target.closest('#connections-panel'))render()});
  form.addEventListener('click',e=>{if(e.target.closest('[data-remove]'))queueMicrotask(()=>{if(form.isConnected)render()})});
