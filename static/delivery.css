@@ -1,0 +1,8 @@
+#delivery{gap:22px;max-width:1120px;margin:auto;overflow-wrap:anywhere}
+#delivery .check-row{display:grid;grid-template-columns:minmax(180px,1fr) 120px 2fr;gap:15px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+#delivery a{color:#4236ba;font-weight:650}
+#delivery summary{cursor:pointer;padding:12px 0;font-weight:650}
+#delivery small{color:#585570;line-height:1.7}
+#delivery [role=alert]{color:#ad3521}
+#delivery pre{white-space:pre-wrap}
+@media(max-width:760px){#delivery .check-row{grid-template-columns:1fr}}

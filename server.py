@@ -21,6 +21,7 @@ import ai_guide
 import interview
 import backup
 import ontology
+import delivery
 from shared_lock import SharedLock
 
 ROOT = Path(__file__).resolve().parent
@@ -321,6 +322,7 @@ class Store:
                 if old and old['projectId']!=payload['projectId']: raise Problem('기존 요건의 소속 프로젝트를 임의로 변경할 수 없습니다.')
             item = validate(payload, self.config()['users'])
             if item.get('schemaVersion')==2:
+                delivery.normalize(item,payload,old,Problem)
                 baseline=old
                 if payload.get('restoreVersion') is not None:
                     if user['role']!='admin' or not old: raise Problem('관리자만 복원할 수 있습니다.',403)
@@ -389,6 +391,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def send(self, data, status=200, headers=None, kind='application/json; charset=utf-8'):
+        if status in (200,201,204) and self.command in ('POST','PUT','DELETE') and self.path.startswith(('/api/projects','/api/requirements')):
+            store=self.server.store
+            try:
+                backup.create(store,rolling=True)
+                store.backup_error=False
+            except (OSError,ValueError,zipfile.BadZipFile,RuntimeError):
+                store.backup_error=True
+                if isinstance(data,dict):data['backupWarning']=True
         body = json.dumps(data, ensure_ascii=False).encode() if kind.startswith('application/json') else data
         self.send_response(status)
         self.send_header('Content-Type', kind)
@@ -430,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
+        if self.command=='GET' and path in ('/delivery.js','/delivery.css'):
+            return self.send((ROOT/'static'/path[1:]).read_bytes(),kind='text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/wiki.js':
             return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/review.js':
@@ -509,6 +521,9 @@ class Handler(BaseHTTPRequestHandler):
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
+        delivery_path=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/delivery(?:/(publish|ledger|B[0-9]+(?:/(?:customer|build|tracking))?))?',path)
+        if delivery_path:
+            return delivery.route(self,store,user,delivery_path[1],delivery_path[2] or '',body,Problem,atomic_json,now,markdown)
         wiki=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/wiki(/export)?',path)
         if wiki and self.command=='GET':
             if not any(p['id']==wiki[1] for p in store.visible(user)):raise Problem('프로젝트를 찾을 수 없습니다.',404)

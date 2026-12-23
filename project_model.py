@@ -1,6 +1,7 @@
 """Project workspaces and proportional requirement completion rules."""
 import hashlib
 import ontology
+import discovery
 from functools import lru_cache
 import json
 import os
@@ -69,6 +70,8 @@ def save_project(store,payload,user,pid,Problem,atomic_json,now):
         value=payload.get(key,'')
         if not isinstance(value,str): raise Problem('프로젝트 입력 형식을 확인해 주세요.')
         item[key]=value.strip()
+    item['siteType']=payload.get('siteType',(old or {}).get('siteType','홈페이지'))
+    if item['siteType'] not in discovery.PROFILES:raise Problem('사이트 유형을 선택하세요.')
     roles=payload.get('roles',(old or {}).get('roles'))
     if roles is not None:
         members={u['username'] for u in store.config()['users']}

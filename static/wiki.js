@@ -27,6 +27,8 @@ async function showWiki(){
    const paths=n.paths.map(path=>'<p>'+(path.exception?'예외 경로 · ':'')+path.steps.map(e=>esc(e.type)+' '+link(e.id)+' ('+esc(e.reason)+')').join(' → ')+'</p>');
    const children=list.filter(x=>x.paths.some(p=>p.id===id));
    body.innerHTML='<h2>'+esc(n.title)+' · '+n.kind+' v'+n.version+'</h2><button id="wiki-edit">원문과 연결 보기</button>'+
+    relationshipDiagram(n,nodes)+
+    '<h3>우선순위별 규칙</h3>'+n.rules.map(p=>{const x=nodes[p.id],m=x.metadata;return '<p>'+esc(m.rank||'미정')+' · '+link(x.id)+' '+esc([p.exception?'예외':m.category,m.appliesTo,m.clause,m.expires].filter(Boolean).join(' · '))+'</p>'}).join('')+
     n.issues.map(v=>'<p class="hint-banner">'+esc(v)+'</p>').join('')+
     '<h3>상위 업무와 적용 규칙</h3>'+(paths.join('')||'상위 경로 없음')+
     '<h3>영향을 받는 하위 항목</h3><div class="row">'+(children.map(x=>link(x.id)).join('')||'하위 항목 없음')+'</div>'+
@@ -34,7 +36,7 @@ async function showWiki(){
     '<details><summary>문서와 근거</summary><pre class="preserve-text">'+esc(pages[id+'.md'])+'</pre></details>';
    $('#wiki-edit').onclick=()=>edit({id,summary:true});
   }
-  body.onclick=e=>{const id=e.target.dataset.page;if(id)draw(id)};
+  body.onclick=e=>{const id=e.target.closest('[data-page]')?.dataset.page;if(id)draw(id)};
   picker.onchange=()=>draw(picker.value);
   function action(label,fn){
    const b=document.createElement('button');b.textContent=label;b.onclick=fn;$('#wiki-actions').append(b)
@@ -44,4 +46,9 @@ async function showWiki(){
   action('변경 기록',()=>{picker.value='';body.innerHTML='<pre class="preserve-text">'+esc(pages['log.md'])+'</pre>'});
   draw(picker.value);
  }catch(e){container.textContent=e.message}
+}
+
+function relationshipDiagram(n,nodes){
+ const side=(edges,arrow)=>edges.map(e=>'<button type="button" data-page="'+e.id+'">'+esc(nodes[e.id].title)+' v'+nodes[e.id].version+' · '+esc(e.type)+' '+arrow+'</button>').join('')||'—';
+ return '<div class="row"><div class="formstack">'+side(n.incoming,'→')+'</div><strong>'+esc(n.title)+' v'+n.version+'</strong> → <div class="formstack">'+side(n.links,'')+'</div></div>';
 }

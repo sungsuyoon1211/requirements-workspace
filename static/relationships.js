@@ -57,6 +57,7 @@ edit=function(item={}){
  picker.innerHTML=select('업무 위키 분류','nodeType',['요건','업무','규칙'],item.nodeType||'요건')+'<p class="help">하위 항목에서 상위 업무·요건·규칙을 연결하세요. 적용되는 규칙과 예외는 근거를 적고 확인으로 바꿔 주세요.</p>';
  $('[name=kind]',form).closest('label').before(picker);
  $('#ws-ready').before(section);
+ deliveryFields(item,form);
  if(projectNow()?.myAccess==='view')form.querySelectorAll('input,select,textarea,[data-add],[data-remove]').forEach(el=>el.disabled=true);
  const render=()=>{$('#connection-impact').innerHTML=connectionImpactHtml(editorValues())};render();$('#refresh-impact').onclick=render;
  form.addEventListener('change',e=>{if(e.target.name==='requirementId'){const stamp=e.target.closest('.repeat-card').querySelector('[name=targetVersion]');stamp.value='0'}if(e.target.closest('#connections-panel'))render()});

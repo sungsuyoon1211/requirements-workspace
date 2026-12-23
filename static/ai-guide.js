@@ -81,6 +81,18 @@ function drawGuide(){
  $('#guide-new').onclick=()=>startGuide();$('#guide-existing-start').onclick=()=>{const id=$('#guide-existing').value;if(id)startGuide(id);else toast('요건을 먼저 선택해 주세요.')};
  document.querySelectorAll('[data-session]').forEach(b=>b.onclick=()=>{openSession(b.dataset.session)});
  document.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{$('#guide-input').value=r.choices[+b.dataset.choice];$('#guide-input').focus();saveChatDraft()});
+ document.querySelectorAll('[data-candidate]').forEach(b=>{
+  const share=document.createElement('button');share.type='button';share.textContent='후보를 공용 요청 대장에 등록';
+  share.onclick=async()=>{
+   const text=r.candidates[+b.dataset.candidate];
+   if(!confirm('프로젝트 구성원에게 이 후보 제목을 공유할까요?\n'+text))return;
+   share.disabled=true;
+   try{
+    const saved=await api(guidePath()+'sources','POST',{name:'AI 후보 · 검토 필요',text});
+    if(share.isConnected){guideSources.push(saved);share.textContent='대장 등록 완료'}
+   }catch(err){share.disabled=false;toast(err.message)}
+  };b.after(share);
+ });
  document.querySelectorAll('[data-candidate]').forEach(b=>b.onclick=()=>{$('#guide-input').value='이 요건부터 함께 정리해 주세요: '+r.candidates[+b.dataset.candidate];$('#guide-input').focus();saveChatDraft()});
  $('#guide-source').onsubmit=saveGuideSource;$('#guide-chat').onsubmit=sendGuide;
  if($('#guide-review'))$('#guide-review').onclick=reviewGuide;
