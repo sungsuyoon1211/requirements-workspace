@@ -449,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
-        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js'):
+        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js','/impact-map.css','/impact-map.js'):
             return self.send((ROOT/'static'/path[1:]).read_bytes(),kind='text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/wiki.js':
             return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')

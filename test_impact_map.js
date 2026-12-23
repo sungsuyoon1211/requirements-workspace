@@ -1,0 +1,24 @@
+'use strict';
+// Run with node test_impact_map.js
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const context={};
+vm.runInNewContext(fs.readFileSync(__dirname+'/static/impact-map.js','utf8'),context);
+const rows=['A','B','C','D','E'].map(id=>({id,version:1,relations:[]}));
+const link=(row,id,type='선행 필요',status='확인')=>row.relations.push({requirementId:id,type,status,targetVersion:1});
+link(rows[1],'A');link(rows[2],'B');link(rows[3],'C','관련');link(rows[3],'A','관련','제안');
+const proposal=(source,target,type='선행 필요')=>({source,target,type,peer:source,peerVersion:1,ai:true});
+const reports=[{id:'A',version:1,suggestions:[proposal('B','A'),proposal('D','A'),proposal('D','A'),proposal('X','A')]}];
+const edges=context.relationshipEdges(rows,reports);
+assert.equal(edges.length,5);
+assert.equal(edges.filter(e=>e.kind==='ai').length,1);
+const depth=context.impactDepth('A',edges);
+assert.equal(depth.get('B'),1);assert.equal(depth.get('C'),2);
+assert(!depth.has('D'));assert(!depth.has('E'));
+const {pos}=context.mapLayout(rows,edges,'',depth);
+assert.equal(pos.size,5);assert(pos.get('A').x<pos.get('B').x);
+assert.equal(context.mapLayout(rows,[],'',depth).pos.size,5);
+reports[0].stale=true;
+assert.equal(context.relationshipEdges(rows,reports).length,4);
+reports[0].stale=false;rows[3].version=2;
+assert.equal(context.relationshipEdges(rows,reports).length,4);
+console.log('Impact map checks passed');
