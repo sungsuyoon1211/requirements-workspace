@@ -106,7 +106,7 @@ class RevisionTests(system.unittest.TestCase):
         self.req(base+'sources','POST',dict(name='원문',text='원문 내용'),201)
         self.req(base+'sessions','POST',{},201)
         saved=self.req('/requirements','POST',r,201)
-        f=self.req('/backups')['files'][0]
+        f=next(name for name in self.req('/backups')['files'] if name.endswith('-daily.zip'))
         self.assertIn('daily',f)
         self.req('/requirements/'+saved['id'],'PUT',dict(saved,title='이후 변경'))
         copy=system.Path(self.req('/backups','POST',dict(restore=f))['copy'])

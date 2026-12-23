@@ -18,6 +18,7 @@ import local_ai
 import context_engine
 import interview
 import ontology
+import discovery
 import requirement_levels
 
 FIELDS = ['title', 'need', 'flow', 'expected', 'scope', 'states', 'responsibility', 'exceptionDetail', 'policyDetail']
@@ -345,6 +346,13 @@ def route(h,path,body,user,store,Problem,atomic_json,now,lock):
                 todo.append(previous.get('continuedFrom'))
             related=[{k:v for k,v in r.items() if k!='guideLinks'} for r in project_model.latest(store.archive(),pid)]
             ontology.enrich(related)
+            import delivery
+            root_delivery=delivery.folder(store,pid)
+            bids=delivery.manifest(root_delivery)
+            approved=bids[-1] if bids else '없음'
+            if bids:
+                refs={r['id']:r['version'] for r in delivery.read(root_delivery/(approved+'.json'))['items'] if r.get('deliveryScope','포함')=='포함'}
+                for r in related:r['approvedVersion']=refs.get(r['id'])
             if item.get('baseRequirement',{}).get('id'):
                 current_base=next((r for r in related if r['id']==item['baseRequirement']['id']),item['baseRequirement'])
             else:
@@ -363,7 +371,8 @@ def route(h,path,body,user,store,Problem,atomic_json,now,lock):
             contract=delta_schema() if incremental else schema()
             instructions=(PROMPT.replace('draft에는 대화로 선택한 요건의 최신 전체 초안을 담는다. 근거 없는 내용은 미정 또는 빈 값으로 둔다.',
                                           '기존 초안은 유지하고 변경된 필드만 수정한다. 근거 없는 내용은 미정 또는 빈 값으로 둔다.')+'\n'+DELTA_PROMPT) if incremental else PROMPT
-            instructions+='\n'+requirement_levels.instructions(level)+'\n'+context_engine.INSTRUCTION
+            instructions+='\n'+discovery.prompt(project)+'\n'+requirement_levels.instructions(level)+'\n'+context_engine.INSTRUCTION
+            instructions+='\n최근 발행 기준본 '+approved+'을 답변에 표시하고 작업본과 구분한다. approvedVersion과 다른 버전은 미승인이다.'
             def invoke_turn(context):
                 started=time.monotonic();raw=None;model='';outcome='error'
                 try:

@@ -1,5 +1,6 @@
 """Typed project graph compiled from reviewed requirement versions."""
 import io
+from datetime import date
 import os
 import secrets
 import zipfile
@@ -44,17 +45,22 @@ def validate(rows,Problem):
                              if e['status']=='확인' and e['type'] in group)
 
 def graph(items):
+    today=date.today().isoformat()
     nodes={r['id']:dict(id=r['id'],title=r['title'],kind=r.get('nodeType','요건'),version=r['version'],
-           status=r['status'],links=[],incoming=[],paths=[],issues=[]) for r in items}
+           metadata={k:r.get(k,'') for k in ('category','appliesTo','rank','propagate','effective','expires','authority','clause','lifecycle','resolution')},validity=[],status=r['status'],links=[],incoming=[],paths=[],issues=[]) for r in items}
     for r in items:
         node=nodes[r['id']]
+        if r.get('lifecycle')=='폐기':node['validity'].append('폐기된 기준')
+        if r.get('effective','')>today:node['validity'].append('시행 전')
+        if r.get('expires') and r['expires']<today:node['validity'].append('효력 만료')
+        node['issues'].extend(node['validity'])
         for e in r.get('relations',[]):
             target=nodes.get(e['requirementId'])
             if e['status']!='확인':
                 node['issues'].append('미검토 제안 · '+e['type']);continue
             if not target:
                 node['issues'].append('연결 대상 누락');continue
-            link=dict(type=e['type'],reason=e['reason'],version=e.get('targetVersion',0))
+            link=dict(edgeId=e.get('id',''),sourceId=node['id'],sourceVersion=node['version'],type=e['type'],reason=e['reason'],version=e.get('targetVersion',0))
             node['links'].append(dict(link,id=target['id']))
             target['incoming'].append(dict(link,id=node['id']))
             if link['version']!=target['version']: node['issues'].append('변경된 기준 · '+target['title'])
@@ -69,11 +75,21 @@ def graph(items):
             for e in nodes[current]['links']:
                 if e['type'] not in UP: continue
                 dest=e['id'];excluded=exception or e['type']=='예외 규칙'
+                if path and e['type'] in RULES:
+                    mode=nodes[dest]['metadata']['propagate']
+                    if mode=='직접만' or (not mode and any(step['type']=='상위 업무' for step in path)):continue
                 if (dest,excluded) in seen or dest==key: continue
                 seen.add((dest,excluded));steps=path+[e]
                 node['paths'].append(dict(id=dest,exception=excluded,steps=steps))
                 if (dest,not excluded) in seen: node['issues'].append('적용과 예외가 겹침 · '+nodes[dest]['title'])
                 todo.append((dest,steps,excluded))
+    for key,node in nodes.items():
+        rules=[p for p in node['paths'] if nodes[p['id']]['kind']=='규칙']
+        node['rules']=sorted(rules,key=lambda p:int(nodes[p['id']]['metadata']['rank'] or '999999'))
+        for p in node['paths']:
+            target=nodes[p['id']]
+            if target['validity'] or any(x.startswith('변경된 기준') for x in target['issues']):
+                node['issues'].append('상위 변경 또는 효력 재검토 · '+target['title'])
     return nodes
 
 def enrich(items):
@@ -96,6 +112,7 @@ def compile_pages(store,pid):
     for r in items:
         key=r['id'];n=nodes[key]
         lines=['# '+r['title'],f"{key} · {n['kind']} · v{n['version']} · {n['status']}",'[목차](index.md)']
+        lines.extend(k+' · '+v for k,v in n['metadata'].items() if v)
         for field in ('need','flow','expected','policyDetail','source'):
             if r.get(field):lines.append(r[field])
         lines+=['## 상위 업무와 규칙 경로']
@@ -116,6 +133,10 @@ def compile_pages(store,pid):
             log.append(f"{old['updatedAt']} · {ref(key)} v{old['version']} · {old['updatedBy']} · {old.get('changeReason') or old['title']}")
     pages.update({'index.md':'\n'.join(index+['','[변경 기록](log.md) · [점검 목록](lint.md)']),
                   'log.md':'# 변경 기록\n\n'+'\n\n'.join(sorted(log,reverse=True)),'lint.md':'\n'.join(checks)})
+    import delivery
+    ids=delivery.manifest(delivery.folder(store,pid))
+    label='작업본 · 최근 발행 '+(ids[-1] if ids else '없음')
+    pages={name:label+'\n\n'+value for name,value in pages.items()}
     root=store.archive()/'projects'/pid/'wiki'
     root.mkdir(exist_ok=True,parents=True)
     for name,content in pages.items():

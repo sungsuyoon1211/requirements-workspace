@@ -11,10 +11,10 @@ from pathlib import Path
 def directory(store):
     return store.data/'backups'
 
-def create(store, daily=False):
+def create(store, daily=False, rolling=False):
     with store.lock:
         date=datetime.now(timezone.utc).strftime('%Y%m%d')
-        suffix='daily' if daily else secrets.token_hex(5)
+        suffix='latest' if rolling else 'daily' if daily else secrets.token_hex(5)
         root=directory(store)
         root.mkdir(mode=0o700,exist_ok=True)
         target=root/(date+'-'+suffix+'.zip')
@@ -40,7 +40,7 @@ def create(store, daily=False):
         return target.name
 
 def restore_copy(store,name):
-    if not re.fullmatch(r'[0-9]{8}-(daily|[a-f0-9]{10})\.zip',name): raise ValueError()
+    if not re.fullmatch(r'[0-9]{8}-(daily|latest|[a-f0-9]{10})\.zip',name): raise ValueError()
     with zipfile.ZipFile(directory(store)/name) as z:
         if z.testzip(): raise ValueError()
         config=json.loads(z.read('config.json'))
