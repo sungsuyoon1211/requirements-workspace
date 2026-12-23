@@ -80,6 +80,7 @@ const connectionShell=shell;
 shell=function(){connectionShell();if(!projectNow())return;const button=document.createElement('button');button.textContent='↔ 연결·영향 보기';button.className=workspaceView==='connections'?'active':'';button.onclick=()=>{workspaceView='connections';shell()};$('.nav')?.append(button);if(workspaceView==='connections')connectionHome()};
 function connectionHome(){
  const rows=localReqs();$('#content').innerHTML=`<div class="hero"><div><div class="eyebrow">CONNECTIONS</div><h1>변경 전에, 연결된 요건을 확인하세요</h1><p>요건의 선행 관계와 같은 데이터·연동을 사용하는 요건을 함께 살펴봅니다.</p></div></div><section class="panel section formstack"><label>변경하거나 검토할 요건<select id="impact-requirement"><option value="">요건 선택</option>${rows.map(r=>`<option value="${r.id}">${esc(r.title)}</option>`).join('')}</select></label><div id="impact-result"><p class="muted">요건을 선택하면 직접 연결과 간접 영향 후보를 표시합니다.</p></div></section>`;
+ mountImpact();
  $('#impact-requirement').onchange=e=>{const item=rows.find(r=>r.id===e.target.value);$('#impact-result').innerHTML=item?`<div class="row spread"><h2>${esc(item.title)}</h2><button id="edit-connections">연결 정보 검토</button></div>${connectionImpactHtml(item)}`:'요건을 선택하세요.';if(item)$('#edit-connections').onclick=()=>edit(item)};
 }
 
