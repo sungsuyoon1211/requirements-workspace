@@ -20,6 +20,7 @@ import project_model
 import ai_guide
 import interview
 import backup
+import ontology
 from shared_lock import SharedLock
 
 ROOT = Path(__file__).resolve().parent
@@ -235,6 +236,7 @@ def markdown(item):
         for key,label in [('kind','요건 유형'),('expected','완료 기준'),('exceptionDetail','예외 처리'),('policyDetail','정책 질문'),('relations','연결된 요건'),('dataUses','데이터 사용 관계'),('questions','확인 질문'),('projectSnapshot','적용한 프로젝트 공통 기준'),('verification','검수 결과')]:
             lines += ['## '+label,json.dumps(item.get(key),ensure_ascii=False,indent=2),'']
     if item.get('restoredFrom'): lines += ['## 복원 기준','v'+str(item['restoredFrom'])]
+    lines+=['## 업무 위키 유형',item.get('nodeType','요건')]
     for root,link in item.get('guideLinks',{}).items():
         lines += ['## 인터뷰 근거', f"{root} · {link['id']} · 응답 {link['turn']} · {link['level']} · 반영 v{link['version']}"]
         for e in link['citations']:
@@ -428,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
+        if self.command=='GET' and path=='/wiki.js':
+            return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/review.js':
             return self.send((ROOT/'static/review.js').read_bytes(),kind='text/javascript; charset=utf-8')
         if self.command == 'GET' and path in ['/', '/app.js', '/style.css', '/design.css', '/guide-polish.css', '/guidance.js', '/workspace.js', '/ai-guide.js', '/relationships.js', '/PretendardVariable.woff2']:
@@ -505,6 +509,10 @@ class Handler(BaseHTTPRequestHandler):
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
+        wiki=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/wiki(/export)?',path)
+        if wiki and self.command=='GET':
+            if not any(p['id']==wiki[1] for p in store.visible(user)):raise Problem('프로젝트를 찾을 수 없습니다.',404)
+            return ontology.route(self,store,wiki[1],wiki[2])
         if path.startswith('/api/ai/') or re.fullmatch(r'/api/projects/PRJ-[A-F0-9]{12}/guide/.*',path):
             return ai_guide.route(self,path,body,user,store,Problem,atomic_json,now,store.lock)
         if path == '/api/check' and self.command == 'POST':
@@ -527,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
         if browse and self.command=='GET':
             from urllib.parse import parse_qs
             query=parse_qs(urlsplit(self.path).query).get('q',[''])[0].casefold()
-            fields='id title projectId version owner status kind nextAction due questions priority updatedAt'.split()
+            fields='id title nodeType projectId version owner status kind nextAction due questions priority updatedAt'.split()
             result=[]
             for r in project_model.latest(store.archive(),browse[1]):
                 if query and query not in json.dumps(r,ensure_ascii=False).casefold(): continue
