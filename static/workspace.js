@@ -21,13 +21,14 @@ shell=function(){
 async function chooseProject(id){const epoch=guideEpoch;try{const rows=await api('/projects/'+id+'/requirements');if(epoch!==guideEpoch)return;requirements=rows}catch(e){toast(e.message);return}selectedProject=id;workspaceView='requirements';try{localStorage.setItem('requirements-project',id)}catch{}shell();}
 function projectList(){
  $('#content').innerHTML=`<div class="hero"><div><div class="eyebrow">PROJECT WORKSPACE</div><h1>어느 프로젝트에서 작업할까요?</h1><p>프로젝트를 선택하면 새 요건이 자동으로 그 안에 저장됩니다.</p></div>${me.role==='admin'?'<button id="create-project" class="primary">＋ 프로젝트 만들기</button>':''}</div><div class="project-grid">${projects.map(p=>`<button class="project-tile" data-project="${p.id}"><span class="project-mark">▦</span><strong>${esc(p.name)}</strong><span>${esc(p.description||'공통 기준을 설정하고 요건을 모아보세요.')}</span><small>요건 ${p.count}개 · 기본 담당 ${esc(userName(p.defaultOwner))}</small><span class="project-link">프로젝트 열기 →</span></button>`).join('')}</div>${projects.length?'':`<div class="panel empty"><h2>프로젝트부터 준비하세요</h2><p>${me.role==='admin'?'이름과 기본 담당자만 정하면 바로 시작할 수 있어요.':'관리자에게 프로젝트 생성을 요청해 주세요.'}</p></div>`}`;
- document.querySelectorAll('[data-project]').forEach(b=>b.onclick=()=>chooseProject(b.dataset.project));if($('#create-project'))$('#create-project').onclick=()=>projectSettings();
+ document.querySelectorAll('[data-project]').forEach(b=>b.onclick=()=>chooseProject(b.dataset.project));if($('#create-project')){$('#create-project').onclick=()=>projectSettings();showTrash()}
 }
 function projectSettings(p={}){
  const admin=me.role==='admin';
  $('#content').innerHTML=`<div class="hero"><div><div class="eyebrow">PROJECT SETTINGS</div><h1>${p.id?'프로젝트 공통 기준':'프로젝트 만들기'}</h1><p>한 번 정한 기준을 요건들이 함께 참조합니다. 개별 요건에서 반복 입력하지 않아요.</p></div></div><form id="project-form" class="panel"><div class="section formstack">${wf('프로젝트 이름','name',p.name)}${wa('프로젝트 설명 · 선택','description',p.description)}${select('기본 담당자','defaultOwner',users.map(u=>({value:u.username,label:u.name})),p.defaultOwner||me.username)}<details ${p.id?'open':''}><summary>공통 업무·품질 기준 <span class="muted">나중에 정리해도 됩니다</span></summary><div class="section formstack">${wa('공통 업무 규칙','commonRules',p.commonRules)}${wa('공통 품질 기준','qualityCriteria',p.qualityCriteria)}</div></details><div class="info">저장한 요건에는 당시 공통 기준의 버전이 함께 보관됩니다. 공통 기준을 바꿔도 과거 요건 파일은 바뀌지 않습니다.</div><div id="project-error" class="error hidden"></div><div class="row">${admin?'<button class="primary">프로젝트 저장</button>':'<span class="help">공통 기준은 관리자가 수정합니다.</span>'}<button type="button" id="project-cancel">돌아가기</button></div></div></form>`;
  $('#project-form [name=name]').closest('label').insertAdjacentHTML('afterend',select('프로젝트 유형','siteType',['홈페이지','쇼핑몰','플랫폼','관리자 시스템','웹서비스','리뉴얼'],p.siteType||'홈페이지'));
  if(admin)projectRoles(p);
+ if(admin&&p.id)projectTrashButton(p);
  if(!admin)document.querySelectorAll('#project-form input,#project-form textarea,#project-form select').forEach(el=>el.disabled=true);
  $('#project-cancel').onclick=()=>{workspaceView='requirements';shell()};
  $('#project-form').onsubmit=async e=>{e.preventDefault();if(!admin)return;const b=$('button.primary',e.target);b.disabled=true;try{const saved=await api('/projects'+(p.id?'/'+p.id:''),p.id?'PUT':'POST',{...Object.fromEntries(new FormData(e.target)),version:p.version,roles:readRoles()});selectedProject=saved.id;try{localStorage.setItem('requirements-project',saved.id)}catch{}workspaceView='requirements';await load();toast('프로젝트를 저장했어요. 이제 요건을 등록할 수 있어요.')}catch(e){err($('#project-error'),e);b.disabled=false}};
@@ -35,7 +36,7 @@ function projectSettings(p={}){
 function requirementList(){
  const p=projectNow();$('#content').innerHTML=`<div class="hero"><div><div class="eyebrow">${esc(p.name)}</div><h1>필요한 기능을 함께 정리해요</h1><p>기능 · 이유 · 동작 · 완료 기준. 프로젝트 정보는 자동으로 연결됩니다.</p></div><button id="new" class="primary">＋ 요건 적기</button></div><div class="panel"><div class="toolbar"><input id="ws-search" placeholder="이 프로젝트의 요건 검색" aria-label="요건 검색"><button id="ws-mine" class="quiet">내 담당만 보기</button><button id="ws-example" class="quiet">작성 예시</button><button id="ws-export" title="검색 조건과 관계없이 현재 프로젝트의 저장된 요건 전체를 최신 버전 MD 파일로 받습니다.">작업본 MD 다운로드</button><button id="ws-refresh" class="quiet">새로고침</button></div><div id="ws-list"></div></div><div class="info">지금 모르는 내용은 ‘모르겠어요’로 남겨도 됩니다. 담당자와 확인한 뒤 관리자가 내용을 확정합니다.</div>`;
  document.getElementById('ws-export').onclick=()=>downloadProjectMarkdown(p.id);
- let mine=false,seq=0,timer;const draw=async()=>{const box=$('#ws-list'),n=++seq,q=$('#ws-search').value.trim();let rows=localReqs();if(q){try{rows=await api('/projects/'+p.id+'/requirements?q='+encodeURIComponent(q))}catch(e){toast(e.message);return}}if(n!==seq||!box.isConnected)return;const list=rows.filter(r=>!mine||r.owner===me.username);$('#ws-list').innerHTML=list.length?`<div class="request-cards">${list.map(r=>`<article class="request-card"><div class="row spread"><span class="pill">${statusLabels[r.status]}</span><span class="muted">${esc(userName(r.owner))}</span></div><button class="request-title" data-open="${r.id}">${esc(r.title)}</button><p class="request-why">${esc(r.need)}</p><div class="request-next"><small>다음 할 일</small><span>${esc(r.nextAction)}</span></div><div class="row spread card-bottom"><span>v${r.version} · ${esc(r.kind||'기존 요건')}</span><button class="quiet" data-open="${r.id}">내용 보기 →</button></div></article>`).join('')}</div>`:'<div class="empty"><h2>아직 표시할 요건이 없어요</h2><p>요건 적기 또는 작성 예시로 시작하세요.</p></div>';document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>edit(requirements.find(r=>r.id===b.dataset.open)))};
+ let mine=false,seq=0,timer;const draw=async()=>{const box=$('#ws-list'),n=++seq,q=$('#ws-search').value.trim();let rows=localReqs();if(q){try{rows=await api('/projects/'+p.id+'/requirements?q='+encodeURIComponent(q))}catch(e){toast(e.message);return}}if(n!==seq||!box.isConnected)return;const list=rows.filter(r=>!mine||r.owner===me.username);$('#ws-list').innerHTML=list.length?`<div class="request-cards">${list.map(r=>`<article class="request-card"><div class="row spread"><span class="pill">${r.impact?'재검토 필요':r.retest?'재검수 필요':statusLabels[r.status]}</span><span class="muted">${esc(userName(r.owner))}</span></div><button class="request-title" data-open="${r.id}">${esc(r.title)}</button><p class="request-why">${esc(r.impact||r.need)}</p><div class="request-next"><small>다음 할 일</small><span>${esc(r.nextAction)}</span></div><div class="row spread card-bottom"><span>v${r.version} · ${esc(r.kind||'기존 요건')}</span><button class="quiet" data-open="${r.id}">내용 보기 →</button></div></article>`).join('')}</div>`:'<div class="empty"><h2>아직 표시할 요건이 없어요</h2><p>요건 적기 또는 작성 예시로 시작하세요.</p></div>';document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>edit(requirements.find(r=>r.id===b.dataset.open)))};
  $('#ws-search').placeholder='ID·본문·질문·출처 검색';$('#ws-search').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{if($('#ws-list'))draw()},240)};$('#ws-mine').onclick=()=>{mine=!mine;$('#ws-mine').textContent=mine?'전체 담당 보기':'내 담당만 보기';draw()};$('#new').onclick=()=>edit();$('#ws-refresh').onclick=()=>load().catch(e=>toast(e.message));$('#ws-example').onclick=()=>edit({title:'주문 취소 상태 확인',need:'취소 여부를 몰라 고객센터 문의가 반복된다.',flow:'고객이 본인 주문 상세를 열면 취소 상태를 보여준다.',expected:'취소 완료 주문에는 취소 완료 상태와 환불 예정일이 표시된다.',questions:{exceptions:'모르겠어요',interfaces:'모르겠어요',policy:'모르겠어요'},isExample:true});draw();
 }
 function questionList(){
@@ -84,4 +85,35 @@ async function downloadProjectMarkdown(projectId){
   link.href=url;link.download=projectId+'-requirements.zip';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
   toast('저장된 요건 전체의 최신 버전을 MD 파일로 묶어 다운로드했습니다.');
  }catch(e){toast(e.message)}finally{button.disabled=false;button.textContent='전체 MD 다운로드'}
+}
+
+async function moveProject(p,remove){
+ const label=remove?'휴지통으로 이동':'복원';
+ if(!confirm('「'+p.name+'」 프로젝트를 '+label+'할까요?'+(remove?'\n요건 '+p.count+'건과 대화, 기준본은 보존됩니다. 모든 구성원의 목록에서 사라지며 관리자가 복원할 수 있습니다. 저장하지 않은 입력은 사라질 수 있습니다.':'')))return;
+ try{
+  await api('/projects/'+p.id+(remove?'/trash':'/restore'),'POST',{version:p.version,revision:p.revision,name:p.name});
+  selectedProject='';workspaceView='projects';requirements=[];
+  try{localStorage.removeItem('requirements-project')}catch{}
+  await load();toast(label+' 완료');
+ }catch(e){toast(e.message)}
+}
+function projectTrashButton(p){
+ const panel=document.createElement('div');panel.className='panel section row spread';
+ panel.innerHTML='<div><strong>프로젝트 삭제</strong><p>휴지통에서 복원할 수 있습니다.</p></div><button type="button" id="trash-project">휴지통으로 이동</button>';
+ $('button',panel).onclick=()=>moveProject(p,true);
+ $('#project-form').after(panel);
+}
+async function showTrash(){
+ const box=document.createElement('details');box.className='panel section';$('#content').append(box);
+ try{
+  const rows=await api('/projects/trash');
+  if(!box.isConnected)return;
+  box.innerHTML='<summary>프로젝트 휴지통 · '+rows.length+'개</summary>';
+  if(!rows.length)box.insertAdjacentHTML('beforeend','<p>삭제된 프로젝트가 없습니다.</p>');
+  for(const p of rows){
+   const row=document.createElement('div');row.className='row spread';
+   row.innerHTML='<span>'+esc(p.name)+' · '+esc(p.by)+' · '+esc(new Date(p.at).toLocaleString())+'</span><button>복원</button>';
+   $('button',row).onclick=()=>moveProject(p,false);box.append(row);
+  }
+ }catch(e){box.textContent=e.message}
 }

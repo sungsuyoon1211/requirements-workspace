@@ -227,3 +227,29 @@ def export(h,b,kind,markdown):
             z.writestr('baseline.json',dump({k:v for k,v in b.items() if k not in ('parts','ledger','items','approval','project')}))
     return h.send(out.getvalue(),kind='application/zip',headers={'Content-Disposition':'attachment; filename="'+b['id']+'-'+kind+'.zip"'})
 
+
+def impacts(items,project_version=None):
+    """Find stale consumers without rewriting approved or historical records."""
+    from collections import defaultdict, deque
+    rows={r['id']:r for r in items}
+    downstream=defaultdict(list)
+    reasons={}
+    for key,r in rows.items():
+        if project_version is not None and r.get('schemaVersion')==2 and r.get('projectSnapshot',{}).get('version')!=project_version:
+            reasons[key]='공통 기준 변경'
+        for e in r.get('relations',[]):
+            if e['status']!='확인' or e['type'] in ('관련','충돌'):continue
+            dep=e['requirementId']
+            downstream[dep].append(key)
+            target=rows.get(dep)
+            if not target or e.get('targetVersion')!=target['version']:
+                reasons[key]=('참조 누락' if not target else f"{target['title']} v{e.get('targetVersion',0)} → v{target['version']}")
+    queue=deque(reasons)
+    while queue:
+        key=queue.popleft()
+        for child in downstream[key]:
+            if child not in reasons:
+                reasons[child]='간접 영향 · '+rows[key]['title']
+                queue.append(child)
+    return reasons
+

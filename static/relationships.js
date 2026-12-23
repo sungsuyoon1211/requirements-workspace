@@ -45,7 +45,7 @@ function impactFor(item,all){
 }
 function connectionImpactHtml(item){
  const impacts=impactFor(item,requirements),changed=(item.relations||[]).filter(e=>e.targetVersion&&requirements.some(r=>r.id===e.requirementId&&r.version>e.targetVersion));
- return `${changed.length?`<div class="hint-banner"><strong>연결한 뒤 내용이 바뀐 요건 ${changed.length}개</strong>${changed.map(e=>{const r=requirements.find(x=>x.id===e.requirementId);return `<p>${esc(r.title)} · 확인 기준 v${e.targetVersion} → 현재 v${r.version}</p>`}).join('')}<p>변경 내용을 확인한 뒤 해당 연결을 삭제하고 다시 추가하면 새 버전을 기준으로 저장합니다.</p></div>`:''}<p class="help">확인된 연결과 동일한 데이터·시스템 이름으로 찾은 검토 후보입니다. 실제 영향의 크기·발생 여부를 보장하지 않습니다. 목록은 작업실에서 불러온 최신 기록 기준입니다.</p>${impacts.length?impacts.map(x=>`<article class="impact-item"><strong>${esc(x.title)}</strong><small>${esc(x.id)}</small><ul>${x.reasons.map(reason=>`<li>${esc(reason)}</li>`).join('')}</ul></article>`).join(''):'<p class="muted">현재 기록으로 연결되는 요건이 없습니다. 연결 누락이 없는지 함께 확인하세요.</p>'}`;
+ return `${changed.length?`<div class="hint-banner"><strong>연결한 뒤 내용이 바뀐 요건 ${changed.length}개</strong>${changed.map(e=>{const r=requirements.find(x=>x.id===e.requirementId);return `<p>${esc(r.title)} · 확인 기준 v${e.targetVersion} → 현재 v${r.version}</p>`}).join('')}<p>변경 내용을 확인한 뒤 해당 연결의 ‘검토 후 적용’을 누르고 저장하세요.</p></div>`:''}<p class="help">확인된 연결과 동일한 데이터·시스템 이름으로 찾은 검토 후보입니다. 실제 영향의 크기·발생 여부를 보장하지 않습니다. 목록은 작업실에서 불러온 최신 기록 기준입니다.</p>${impacts.length?impacts.map(x=>`<article class="impact-item"><strong>${esc(x.title)}</strong><small>${esc(x.id)}</small><ul>${x.reasons.map(reason=>`<li>${esc(reason)}</li>`).join('')}</ul></article>`).join(''):'<p class="muted">현재 기록으로 연결되는 요건이 없습니다. 연결 누락이 없는지 함께 확인하세요.</p>'}`;
 }
 const connectionEdit=edit;
 edit=function(item={}){

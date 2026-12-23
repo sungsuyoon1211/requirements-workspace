@@ -38,7 +38,7 @@ def latest(archive,pid=None):
         item.setdefault('projectId',legacy_id(item.get('project') or '미분류 프로젝트'))
         if not pid or item['projectId']==pid: yield item
 
-def projects(store):
+def projects(store,include_deleted=False):
     result={}
     for item in latest(store.archive()):
         name=item.get('project') or '미분류 프로젝트'
@@ -48,7 +48,7 @@ def projects(store):
         versions=sorted(folder.glob('settings/v[0-9][0-9][0-9][0-9][0-9][0-9].json'))
         if versions:
             item=json.loads(versions[-1].read_text(encoding='utf-8'));result[item['id']]=item
-    return sorted(result.values(),key=lambda p:p['name'])
+    return sorted((p for p in result.values() if include_deleted or not deleted(store,p['id'])),key=lambda p:p['name'])
 
 def access(project,user):
     if user['role']=='admin': return 'admin'
@@ -182,3 +182,28 @@ def validate_relations(store,item,rid,Problem):
         if not relation['targetVersion']: relation['targetVersion']=target['version']
     all_items[rid or 'new']=item
     ontology.validate(all_items,Problem)
+
+def recycle_log(store,pid):
+    path=store.archive()/'projects'/pid/'settings'/'recycle.json'
+    return snapshot(path) if path.is_file() else []
+
+def deleted(store,pid):
+    history=recycle_log(store,pid)
+    return bool(history and history[-1]['deleted'])
+
+def recycle(store,pid,remove,body,user,Problem,atomic,now):
+    with store.lock:
+        project=next((p for p in projects(store,include_deleted=True) if p['id']==pid),None)
+        if not project:raise Problem('프로젝트를 찾을 수 없습니다.',404)
+        log=recycle_log(store,pid)
+        if deleted(store,pid)==remove or body.get('version')!=project['version'] or body.get('revision')!=len(log):
+            raise Problem('프로젝트가 변경되었습니다. 목록을 새로고침하세요.',409)
+        if body.get('name')!=project['name']:raise Problem('프로젝트 이름을 확인하세요.')
+        if not remove and any(p['name']==project['name'] for p in projects(store)):
+            raise Problem('같은 이름의 프로젝트가 있습니다. 사용 중인 프로젝트의 이름을 변경한 후 복원하세요.',409)
+        root=store.archive()/'projects'/pid/'settings'
+        root.mkdir(parents=True,exist_ok=True)
+        event=dict(deleted=remove,by=user['username'],at=now())
+        atomic(root/'recycle.json',log+[event])
+        return event
+

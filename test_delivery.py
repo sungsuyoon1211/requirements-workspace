@@ -112,3 +112,52 @@ class Delivery(unittest.TestCase):
         from pathlib import Path
         copy=Path(self.req('/backups','POST',dict(restore=latest))['copy'])
         self.assertTrue(list(copy.rglob('B2.json')))
+
+    def test_trash_restore(self):
+        self.init()
+        r=self.req('/requirements','POST',self.r,201)
+        self.publish()
+        url='/projects/'+self.p['id']
+        p=self.req('/catalog')[0]
+        self.req(url+'/trash','POST',dict(p,name='오류'),400)
+        self.req(url+'/trash','POST',p)
+        self.assertFalse(self.req('/catalog'))
+        self.assertFalse(self.req('/requirements'))
+        self.req(url+'/requirements',expect=404)
+        self.req(self.url+'/B1',expect=404)
+        self.req('/requirements/'+r['id']+'/history',expect=404)
+        self.req('/requirements','POST',self.r,400)
+        self.req('/requirements/'+r['id'],'PUT',r,404)
+        trash=self.req('/projects/trash')[0]
+        self.req(url+'/restore','POST',trash)
+        self.req(url+'/trash','POST',p,409)
+        self.assertEqual(self.req(self.url+'/B1')['items'][0]['id'],r['id'])
+        self.req('/users','POST',dict(username='member',name='팀원',role='member',password='member-password-123'))
+        self.req('/login','POST',dict(username='member',password='member-password-123'))
+        self.req(url+'/trash','POST',self.req('/catalog')[0],403)
+        self.req('/projects/trash',expect=403)
+
+    def test_changed_parent_blocks_done(self):
+        self.init()
+        a=self.req('/requirements','POST',self.r,201)
+        v=dict(status='통과',actual='확인',tester='QA',date='2025-01-01',evidence='QA1')
+        def create(name,parent):
+            links=[dict(type='상위 요건',requirementId=parent['id'],status='확인',reason='합의')]
+            return self.req('/requirements','POST',dict(self.r,title=name,relations=links,status='완료',verification=v),201)
+        b=create('중간',a);c=create('상세',b)
+        self.publish()
+        self.req('/requirements/'+a['id'],'PUT',dict(a,expected='새 문구',**self.change))
+        url='/projects/'+self.p['id']+'/requirements'
+        affected={r['id']:r['impact'] for r in self.req(url)}
+        self.assertIn('v1 → v2',affected[b['id']])
+        self.assertIn('간접 영향',affected[c['id']])
+        self.req('/requirements/'+c['id'],'PUT',dict(c,**self.change),400)
+        for row in [b,c]:
+            row['relations'][0]['targetVersion']=2
+            updated=self.req('/requirements/'+row['id'],'PUT',dict(row,status='확정',**self.change))
+            self.assertTrue(updated['retest'])
+            self.assertEqual(updated['verification']['status'],'미실시')
+        self.assertFalse(any(r['impact'] for r in self.req(url)))
+        self.publish()
+        self.assertEqual({r['version'] for r in self.req(self.url+'/B1')['items']},{1})
+        self.assertEqual({r['version'] for r in self.req(self.url+'/B2')['items']},{2})

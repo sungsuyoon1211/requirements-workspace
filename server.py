@@ -276,6 +276,7 @@ class Store:
         return matches[0] if matches else old
 
     def authorize(self,pid,user,write=False):
+        if project_model.deleted(self,pid):raise Problem('휴지통에 있는 프로젝트입니다.',404)
         project=next((p for p in project_model.projects(self) if p['id']==pid),None)
         if project: project_model.authorize(project,user,write,Problem)
 
@@ -322,7 +323,6 @@ class Store:
                 if old and old['projectId']!=payload['projectId']: raise Problem('기존 요건의 소속 프로젝트를 임의로 변경할 수 없습니다.')
             item = validate(payload, self.config()['users'])
             if item.get('schemaVersion')==2:
-                delivery.normalize(item,payload,old,Problem)
                 baseline=old
                 if payload.get('restoreVersion') is not None:
                     if user['role']!='admin' or not old: raise Problem('관리자만 복원할 수 있습니다.',403)
@@ -330,6 +330,14 @@ class Store:
                     item['restoredFrom']=baseline['version']
                 interview.attach(self,item,baseline,payload.get('guideRef'),user,Problem)
             project_model.validate_relations(self,item,rid,Problem)
+            if item.get('schemaVersion')==2:
+                delivery.normalize(item,payload,old,Problem)
+                if item['status']=='완료':
+                    rows=[r for r in project_model.latest(self.archive(),item['projectId']) if r['id']!=rid]
+                    key=rid or 'new'
+                    rows.append(dict(item,id=key,version=old['version']+1 if old else 1))
+                    reason=delivery.impacts(rows,item['projectSnapshot']['version']).get(key)
+                    if reason:raise Problem('변경된 상위 기준을 먼저 검토하세요. '+reason)
             was_signed = bool(old and (old.get('signoff') or old.get('everSigned')))
             if was_signed and not all(item[k] for k in ['changeReason','changeImpact','changeApprover']):
                 raise Problem('확정 이후 수정에는 변경 사유·영향 범위·승인 주체가 필요합니다.')
@@ -518,6 +526,19 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/backups':
             self.admin(user)
             return backup.route(self,store,body,Problem)
+        if path=='/api/projects/trash' and self.command=='GET':
+            self.admin(user)
+            with store.lock:
+                trash=[]
+                for p in project_model.projects(store,include_deleted=True):
+                    log=project_model.recycle_log(store,p['id'])
+                    if log and log[-1]['deleted']:
+                        trash.append(dict(id=p['id'],name=p['name'],version=p['version'],revision=len(log),**log[-1]))
+                return self.send(trash)
+        recycle=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/(trash|restore)',path)
+        if recycle and self.command=='POST':
+            self.admin(user)
+            return self.send(project_model.recycle(store,recycle[1],recycle[2]=='trash',body,user,Problem,atomic_json,now))
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
@@ -545,17 +566,20 @@ class Handler(BaseHTTPRequestHandler):
                 project_model.authorize(body['projectSnapshot'],user,False,Problem)
             return self.send(readiness(body))
         if path == '/api/catalog' and self.command=='GET':
-            return self.send([dict(p,count=sum(1 for r in project_model.latest(store.archive(),p['id']))) for p in store.visible(user)])
+            return self.send([dict(p,revision=len(project_model.recycle_log(store,p['id'])),count=sum(1 for r in project_model.latest(store.archive(),p['id']))) for p in store.visible(user)])
         browse=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/requirements',path)
         if browse and self.command=='GET':
             from urllib.parse import parse_qs
             query=parse_qs(urlsplit(self.path).query).get('q',[''])[0].casefold()
             fields='id title nodeType projectId version owner status kind nextAction due questions priority updatedAt'.split()
             result=[]
-            for r in project_model.latest(store.archive(),browse[1]):
+            items=list(project_model.latest(store.archive(),browse[1]))
+            version=next((p['version'] for p in store.visible(user) if p['id']==browse[1]),None)
+            affected=delivery.impacts(items,version)
+            for r in items:
                 if query and query not in json.dumps(r,ensure_ascii=False).casefold(): continue
                 row={k:r.get(k) for k in fields}
-                row.update(need=r.get('need','')[:240],source=r.get('source',''),guideRoots=list(r.get('guideLinks',{})),
+                row.update(impact=affected.get(r['id'],''),retest=r.get('retest',False),need=r.get('need','')[:240],source=r.get('source',''),guideRoots=list(r.get('guideLinks',{})),
                     decisions=[{k:d[k] for k in ('id','question','owner','due','status')} for d in r.get('decisions',[]) if d['status']=='미정'],
                     relations=r.get('relations',[]),dataUses=r.get('dataUses',[]),interfaces=[{'target':x['target']} for x in r.get('interfaces',[])],
                     summary=True)
