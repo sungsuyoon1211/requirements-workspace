@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import project_model
 import ai_guide
+import impact_analysis
 import interview
 import backup
 import ontology
@@ -448,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
-        if self.command=='GET' and path in ('/delivery.js','/delivery.css'):
+        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js'):
             return self.send((ROOT/'static'/path[1:]).read_bytes(),kind='text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/wiki.js':
             return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')
@@ -542,6 +543,9 @@ class Handler(BaseHTTPRequestHandler):
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
+        impact=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact(?:/(REQ-[A-F0-9]{12}))?',path)
+        if impact:
+            return impact_analysis.route(self,store,user,impact[1],impact[2],body,Problem,atomic_json,now)
         delivery_path=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/delivery(?:/(publish|ledger|B[0-9]+(?:/(?:customer|build|tracking))?))?',path)
         if delivery_path:
             return delivery.route(self,store,user,delivery_path[1],delivery_path[2] or '',body,Problem,atomic_json,now,markdown)

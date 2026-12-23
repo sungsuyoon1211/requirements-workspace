@@ -59,7 +59,7 @@ function monitorEditor(){
  form.addEventListener('click',e=>{if(e.target.closest('[data-add],[data-remove]'))queueMicrotask(save)});
 }
 const baseEdit=edit;
-edit=async function(item={},fromAI=false){
+edit=async function(item={},fromAI=false,proposal=null){
  const epoch=guideEpoch;
  if(item.summary){
   try{item=await api('/requirements/'+item.id)}catch(e){toast(e.message);return}
@@ -73,6 +73,12 @@ edit=async function(item={},fromAI=false){
   }else if(confirm('작성 중이던 임시 입력이 있습니다. 불러올까요?')){
    item=draft;fromAI=false;
   }
+ }
+ if(proposal){
+  if(item.id!==proposal.source||item.version!==proposal.version||item.projectId!==selectedProject){toast('버전이 변경됐습니다. 다시 분석하세요.');return}
+  if(item.relations?.some(x=>x.type===proposal.type&&x.requirementId===proposal.target)){toast('이미 입력된 연결입니다.');return}
+  item={...item,relations:[...(item.relations||[]),{type:proposal.type,requirementId:proposal.target,status:'제안',reason:proposal.reason,targetVersion:proposal.targetVersion}],_connectionProposalCount:1};
+  fromAI=true;
  }
  baseEdit(item);
  if(!$('#workspace-form'))return;
