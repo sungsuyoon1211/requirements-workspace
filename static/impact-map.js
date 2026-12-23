@@ -133,6 +133,11 @@ function mountImpactMap(){
  for(const r of rows)pick.add(new Option(r.title+' · v'+r.version,r.id));
  let reports=[],focus='',zoom=1,layout,edges=[],dist,selected=-1,loading=true,failed=false;
  const enabled=new Set(Object.keys(mapKinds));
+ if(projectNow().myAccess!=='view'){
+  const button=document.createElement('button');button.textContent='변경 전 영향 분석';
+  button.onclick=()=>{if(focus)openPreview(nodes.get(focus));else{search.focus();toast('중심 요건을 먼저 선택하세요.')}};
+  pick.after(button);
+ }
  const search=$('input',root),hits=$('#map-hits',root),steps=$('.mapsteps',root),direction=$('select',steps);
  let limit=1,overview=rows.length<=80,all=relationshipEdges(rows,[]),hitCount=20;
  function closeHits(){hits.hidden=true}
