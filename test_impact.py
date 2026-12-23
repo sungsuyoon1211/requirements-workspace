@@ -66,3 +66,36 @@ class Analysis(unittest.TestCase):
         self.assertEqual(sum(map(len,groups)),43)
         self.assertGreater(len(groups),1)
 
+
+    def test_preview_read_only(self):
+        self.setup_items()
+        url=self.one+'/preview'
+        proposal=dict(version=2,proposal='팀장 승인 후 24시간 대기')
+        before=self.req('/requirements')
+        s=dict(peer=self.b['id'],field='expected',quote='환불 접수',change='24시간 대기',
+               impact='환불 지연',revision='24시간 뒤 환불',check='23시간 뒤 차단',risk='높음')
+        raw=dict(suggestions=[dict(s,peer='REQ-111111111111'),dict(s,change='가짜'),dict(s,quote='없는 원문'),s])
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=raw) as call:
+            result=self.req(url,'POST',proposal)
+            self.assertEqual(result['suggestions'],[s])
+            self.assertEqual(result['rejected'],3)
+            self.assertEqual(call.call_args.args[2]['proposal'],proposal['proposal'])
+            self.assertNotIn('공유 금지 근거',str(call.call_args.args[2]))
+            self.req(url,'POST',dict(proposal,version=1),409)
+            self.req(url,'POST',dict(proposal,proposal=' '),400)
+        self.assertEqual(before,self.req('/requirements'))
+        self.assertFalse(self.req(self.url))
+        self.req('/users','POST',dict(username='viewer',name='조회',role='member',password='member-password-123'))
+        self.req('/projects/'+self.p['id'],'PUT',dict(self.p,roles=dict(viewer='view')))
+        self.req('/login','POST',dict(username='viewer',password='member-password-123'))
+        self.req(url,'POST',proposal,403)
+
+    def test_preview_changed_during_call(self):
+        self.setup_items()
+        def change(*args,**kwargs):
+            self.req('/requirements/'+self.b['id'],'PUT',dict(self.b,title='변경'))
+            return dict(suggestions=[])
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',side_effect=change):
+            self.req(self.one+'/preview','POST',dict(version=2,proposal='승인 절차 추가'),409)
+        self.assertFalse(self.req(self.url))
+

@@ -400,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def send(self, data, status=200, headers=None, kind='application/json; charset=utf-8'):
-        if status in (200,201,204) and self.command in ('POST','PUT','DELETE') and self.path.startswith(('/api/projects','/api/requirements')):
+        if not self.path.endswith('/preview') and status in (200,201,204) and self.command in ('POST','PUT','DELETE') and self.path.startswith(('/api/projects','/api/requirements')):
             store=self.server.store
             try:
                 backup.create(store,rolling=True)
@@ -449,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
-        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js','/impact-map.css','/impact-map.js'):
+        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js','/impact-map.css','/impact-map.js','/preview.js'):
             return self.send((ROOT/'static'/path[1:]).read_bytes(),kind='text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/wiki.js':
             return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')
@@ -543,6 +543,9 @@ class Handler(BaseHTTPRequestHandler):
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
+        preview=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact/(REQ-[A-F0-9]{12})/preview',path)
+        if preview and self.command=='POST':
+            return self.send(impact_analysis.preview(store,user,preview[1],preview[2],body,Problem))
         impact=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact(?:/(REQ-[A-F0-9]{12}))?',path)
         if impact:
             return impact_analysis.route(self,store,user,impact[1],impact[2],body,Problem,atomic_json,now)

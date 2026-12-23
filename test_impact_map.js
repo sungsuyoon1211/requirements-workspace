@@ -43,3 +43,13 @@ chain.push({a:3,b:0,kind:'confirmed',directional:true});
 assert.equal(context.mapNeighborhood(0,chain,'both').depth.get(3),1);
 assert.equal(context.mapNeighborhood(0,chain,'down').depth.get(3),3);
 console.log('Search and depth tests passed');
+
+vm.runInContext(fs.readFileSync(__dirname+'/static/preview.js','utf8'),context);
+const preview=context.changeGraph({rows,id:'A',suggestions:[{peer:'B'},{peer:'D'},{peer:'D'}]});
+assert.equal(preview.changes.size,2);
+assert.equal(preview.changes.get('D').length,2);
+assert.equal(preview.lines.filter(e=>e.kind==='ai').length,1);
+assert.equal(preview.depth.get('C'),2);
+assert(!preview.depth.has('D'));
+assert(!preview.rank.has('E'));
+console.log('Preview graph checks passed');
