@@ -64,6 +64,7 @@ async function showImpactResults(box,pid,focus){
  try{
   const rows=await api(impactUrl(pid));
   if(!box.isConnected||box.stamp!==stamp||pid!==selectedProject)return;
+  $('#impact-map')?.updateReports(rows);
   box.replaceChildren();
   if(!rows.length){box.textContent='저장하거나 전체 분석을 실행하면 이곳에 제안이 표시됩니다.';return}
   rows.sort((a,b)=>Number(b.id===focus)-Number(a.id===focus));
@@ -71,9 +72,10 @@ async function showImpactResults(box,pid,focus){
    const card=impactCard(r,projectNow().myAccess!=='view');
    card.open=box.childElementCount===0;box.append(card);
   }
- }catch(e){box.textContent=e.message}
+ }catch(e){if(box.isConnected)$('#impact-map')?.updateReports(null);box.textContent=e.message}
 }
 function mountImpact(){
+ mountImpactMap();
  const pid=selectedProject,section=document.createElement('section');
  section.className='panel section formstack';
  section.innerHTML='<h2>AI 연관관계와 변경 영향 제안</h2><p>수동 연결이 없어도 같은 프로젝트의 업무 내용과 변경 전후를 비교합니다. 제안은 검토 후 확인으로 바꿔 저장해야 반영됩니다.</p>'+

@@ -1,0 +1,27 @@
+#impact-map{overflow:hidden;min-width:0;padding:0}
+#impact-map .maphead,#impact-map .maptools,#impact-map .mapfilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#impact-map .maphead{padding:18px 20px 12px;justify-content:space-between;font-size:18px}
+#impact-map .maptools{padding:0 20px 16px}
+#impact-map button,#impact-map select{font-size:13px;line-height:1.4;min-height:34px;padding:7px 12px;border-radius:9px}
+#impact-map select{width:min(100%,320px);margin-right:auto;padding-right:30px}
+#impact-map .mapfilters button{display:inline-flex;align-items:center;gap:8px;background:#f6f8fb;color:#334456;border:1px solid #dce3ea}
+#impact-map button[aria-pressed=false]{text-decoration:line-through;opacity:.55}
+#impact-map i{width:24px;border-top:3px solid #08756d}
+#impact-map [data-kind=ai] i{border-top:3px dashed #7144cb}
+#impact-map [data-kind=pending] i{border-top:3px dotted #976014}
+#impact-map [data-kind=local] i{border-top:3px dotted #637389}
+.mapview{background:radial-gradient(#dae1ed .85px,transparent 1px) 0 0/18px 18px,#f7f9fc;max-height:490px;overflow:auto;border-block:1px solid #e4e9f0}
+.mapview svg{display:block;margin:auto;max-width:none}
+.mapview g{cursor:pointer}
+.mapview text{font-family:inherit;font-size:12px;font-weight:600}
+.mapview text.maptitle{font-size:15px;font-weight:750}
+.mapview [data-edge] text{paint-order:stroke;stroke:#f7f9fc;stroke-width:5px;stroke-linejoin:round}
+.mapview g:is(:hover,:focus,.chosen) .mapline,.mapview g:is(:hover,:focus) rect{stroke-width:4px}
+#impact-map .mapinfo{padding:16px 20px;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+#impact-map .mapinfo p{margin:4px 0;font-size:13px}
+#impact-map .mapwarn{color:#9c4017}
+#impact-map .mapdetail{margin-top:12px;border-left:3px solid #7553c4;padding:10px 16px;background:#f7f6fc}
+@media(max-width:600px){#impact-map .maptools select{width:100%}#impact-map .maphead,#impact-map .maptools{padding-inline:12px}}
+.mapview g:focus:not(:focus-visible){outline:none}
+.mapview g[data-edge]:focus{outline:none}
+.mapview g[data-edge]:focus-visible text{font-weight:800;text-decoration:underline}
