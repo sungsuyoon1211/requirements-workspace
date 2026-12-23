@@ -25,3 +25,16 @@
 .mapview g:focus:not(:focus-visible){outline:none}
 .mapview g[data-edge]:focus{outline:none}
 .mapview g[data-edge]:focus-visible text{font-weight:800;text-decoration:underline}
+
+#impact-map .mapsearch{margin:0 20px 12px;position:relative}
+#impact-map .mapsearch input{width:100%;margin:0;background:#f7f9fd;min-height:42px}
+#map-hits{position:absolute;z-index:5;inset:100% 0 auto;max-height:300px;overflow:auto;background:white;box-shadow:0 8px 22px #182b3824;padding:10px;border:1px solid #ccd7e3;border-radius:12px}
+#map-hits small{color:#536577;padding:4px;white-space:nowrap}
+#impact-map #map-hits button{border:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;width:100%;text-align:left;overflow-wrap:anywhere}
+#map-hits button:hover,#map-hits button:focus{background:#f0edff}
+#impact-map .mapsteps:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 20px;background:#f5f5fc}
+#impact-map .mapsteps select{width:auto;min-width:155px}
+#impact-map .mapsteps strong{font-size:14px;color:#413a86;min-width:72px;text-align:center}
+#impact-map .mapsteps button:disabled{opacity:.42;cursor:default}
+#impact-map .mapcount{padding:8px 20px;font-size:13px;color:#465775;line-height:1.6}
+@media(max-width:600px){#impact-map .mapsteps select{width:100%}#impact-map .mapsearch{margin-inline:12px}#impact-map .mapsteps:not([hidden]){padding-inline:12px}}

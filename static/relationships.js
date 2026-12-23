@@ -37,9 +37,15 @@ function impactFor(item,all){
   const targets=[...new Set((r.interfaces||[]).filter(i=>systems.has(dataKey(i.target))).map(i=>i.target))];if(targets.length)add(r,'같은 연동 대상: '+targets.join(', '));
  }
  // Propagate only along confirmed prerequisite edges; cycles are guarded in both layers.
+ const next=new Map(),names=new Map(all.map(r=>[r.id,r.title]));
+ for(const r of peers)for(const e of r.relations||[]){
+  if(e.status!=='확인'||!['선행 필요','상위 업무','상위 요건','상위 규칙','적용 규칙','예외 규칙'].includes(e.type))continue;
+  if(!next.has(e.requirementId))next.set(e.requirementId,[]);
+  next.get(e.requirementId).push(r);
+ }
  const queue=[...found.keys(),...(item.id?[item.id]:[])],visited=new Set(queue);
- for(let i=0;i<queue.length;i++)for(const r of peers)if((r.relations||[]).some(e=>e.status==='확인'&&['선행 필요','상위 업무','상위 요건','상위 규칙','적용 규칙','예외 규칙'].includes(e.type)&&e.requirementId===queue[i])&&!visited.has(r.id)){
-  visited.add(r.id);queue.push(r.id);add(r,'간접 영향 · '+(all.find(x=>x.id===queue[i])?.title||queue[i])+'의 후속 요건');
+ for(const id of queue)for(const r of next.get(id)||[])if(!visited.has(r.id)){
+  visited.add(r.id);queue.push(r.id);add(r,'간접 영향 · '+(names.get(id)||id)+'의 후속 요건');
  }
  return [...found.values()];
 }
