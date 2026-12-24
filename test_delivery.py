@@ -161,3 +161,20 @@ class Delivery(unittest.TestCase):
         self.publish()
         self.assertEqual({r['version'] for r in self.req(self.url+'/B1')['items']},{1})
         self.assertEqual({r['version'] for r in self.req(self.url+'/B2')['items']},{2})
+
+    def test_approved_batch_preserves_baseline(self):
+        self.init()
+        v=dict(status='통과',actual='통과',tester='QA',date='2025-01-01',evidence='QA1')
+        a=self.req('/requirements','POST',dict(self.r,status='완료',verification=v),201)
+        b=self.req('/requirements','POST',dict(self.r,title='연관 요건',relations=[dict(type='선행 필요',requirementId=a['id'],status='확인',reason='합의')]),201)
+        self.publish()
+        path='/projects/'+self.p['id']+'/impact/'+a['id']
+        with patch('ai_guide.status',return_value=dict(configured=False)):
+            preview=self.req(path+'/preview','POST',dict(version=1,proposal='승인 후 취소'))
+        self.req(path+'/approve','POST',dict(token=preview['approvalToken'],reason='고객 요청',selected=[dict(index=-1,field='expected',after='승인 후 취소')]))
+        current=self.req('/requirements/'+a['id'])
+        self.assertEqual(current['verification']['status'],'미실시')
+        self.assertFalse(current['signoff'])
+        self.assertIn(b['id'],self.req(self.url)['issues'])
+        self.assertEqual({r['version'] for r in self.req(self.url+'/B1')['items']},{1})
+        self.publish(400)

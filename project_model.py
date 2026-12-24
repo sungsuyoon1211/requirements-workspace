@@ -27,12 +27,27 @@ def snapshot(path):
     stat=path.stat()
     return _snapshot(path,stat.st_mtime_ns,stat.st_size,stat.st_ino)
 
+def batch_versions(archive,pid=None,rid=None):
+    # Only renamed directories are visible. Staging directories start with a dot.
+    root=archive/'projects'
+    for project in ([root/pid] if pid else root.glob('PRJ-*')):
+        for batch in (project/'batches').glob('CHG-*'):
+            for folder in ([batch/rid] if rid else batch.glob('REQ-*')):
+                for version in folder.glob('v[0-9][0-9][0-9][0-9][0-9][0-9]'):
+                    yield folder.name,version
+
 def latest(archive,pid=None):
     folders=(requirement_folders(archive) if not pid else
              list((archive/'projects'/pid).glob('REQ-*'))+list(archive.glob('REQ-*')))
+    staged={}
+    for key,version in batch_versions(archive,pid):
+        if key not in staged or version.name>staged[key].name:staged[key]=version
     for folder in folders:
         if not re.fullmatch('REQ-[A-F0-9]{12}',folder.name): continue
         path=max(folder.glob('v[0-9][0-9][0-9][0-9][0-9][0-9]/requirement.json'),default=None)
+        latest_batch=staged.get(folder.name)
+        if latest_batch and (not path or latest_batch.name>path.parent.name):
+            path=latest_batch/'requirement.json'
         if not path: continue
         item=snapshot(path).copy()
         item.setdefault('projectId',legacy_id(item.get('project') or '미분류 프로젝트'))

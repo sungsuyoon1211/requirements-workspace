@@ -153,8 +153,8 @@ PREVIEW_PROMPT="""요건 변경 사전 검토자다. 한국어로만 답하고 �
 current는 저장된 원본, proposal은 아직 적용하지 않은 변경안이다. 변경안을 적용할 때 동작·정책·데이터·연동·검수에 변화가 필요한 peers만 반환한다.
 기존 연결 없이도 업무 의미로 판단한다. 기존 참조만으로 변경을 단정하지 않는다. 무관하면 빈 목록을 반환한다.
 peer는 후보 ID, field는 수정할 후보의 필드 키, quote는 그 필드에서 복사한 원문 연속 구절, change는 proposal에서 복사한 연속 구절이다.
-impact에 변경의 이유와 결과, revision에 후보 요건에 넣을 구체적 대체 문장, check에 조건·동작·예상 결과를 적는다.
-risk는 높음, 중간, 낮음 중 하나다. 수치나 정책은 지어내지 말고 미정 사항은 확인 질문으로 남긴다. 후보별 필드당 한 건씩 제안한다."""
+impact에 변경의 이유와 결과, revision에 quote 부분만 대체할 구체적 문장, check에 조건·동작·예상 결과를 적는다.
+risk는 높음, 중간, 낮음 중 하나다. 수치나 정책은 지어내지 말고 미정 사항은 확인 질문으로 남긴다. 후보별 필드당 한 건씩 제안한다. 기존 동작과 완료 기준을 우선하고 제목이나 분류 변경은 피한다. 배열은 한 항목의 한 문자열에서만 인용한다."""
 PREVIEW_SCHEMA=obj(dict(suggestions=dict(type='array',items=obj({
     **{k:dict(type='string') for k in ('peer','field','quote','change','impact','revision','check')},
     'risk':dict(type='string',enum=['높음','중간','낮음'])}))))
@@ -196,6 +196,11 @@ def preview(store,user,pid,rid,body,Problem):
         result=preview_changes(store,rows,rid,proposal.strip(),Problem)
     with store.lock:
         if compare(store,pid,rid,user,Problem)[1]!=token:raise Problem('분석 중 요건이 변경되었습니다. 다시 분석하세요.',409)
+        project=next(p for p in store.visible(user) if p['id']==pid)
+        result.update(snapshot=token,projectVersion=project['version'])
+    import change_batch
+    result['choices']=change_batch.options(rows,rid,result['suggestions'])
+    result['original']={k:rows[rid].get(k,'') for k in change_batch.TEXT_FIELDS} if rows[rid].get('schemaVersion')==2 else {}
     # Render against exactly the versions compared, including confirmed paths.
     result['rows']=[dict(id=r['id'],version=r['version'],title=r['title'],status=r['status'],
                          relations=[e for e in r.get('relations',[]) if e['status']=='확인']) for r in rows.values()]
