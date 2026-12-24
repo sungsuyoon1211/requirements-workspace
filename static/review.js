@@ -295,8 +295,8 @@ showHistory=async function(id){
   $('#history-close').onclick=()=>dialog.close();
   for(const row of versions){
    const entry=document.createElement('section');entry.className='section history-entry';
-   const fields=Object.keys({...row,...latest}).filter(k=>!['updatedAt','updatedBy','version','signoff','guideLinks'].includes(k)&&JSON.stringify(row[k])!==JSON.stringify(latest[k]));
-   const names={...guideLabels,decisions:'질문과 결정',scenarios:'검수 예시',verification:'검수 결과',status:'상태',projectSnapshot:'공통 기준',relations:'연결',dataUses:'데이터',interfaces:'연동',source:'출처',nfr:'품질 기준'};
+   const fields=Object.keys({...row,...latest}).filter(k=>!['updatedAt','updatedBy','version','signoff','guideLinks','batchChange'].includes(k)&&JSON.stringify(row[k])!==JSON.stringify(latest[k]));
+   const names={...guideLabels,changeReason:'변경 사유',changeImpact:'변경 영향',changeApprover:'승인자',retest:'재검수 필요',decisions:'질문과 결정',scenarios:'검수 예시',verification:'검수 결과',status:'상태',projectSnapshot:'공통 기준',relations:'연결',dataUses:'데이터',interfaces:'연동',source:'출처',nfr:'품질 기준'};
    entry.innerHTML='<strong>v'+row.version+' · '+esc(row.title)+' · '+esc(row.status)+'</strong><p>'+esc([row.updatedAt,row.updatedBy,row.changeReason,row.changeImpact].filter(Boolean).join(' · '))+'</p><a href="/api/requirements/'+id+'/export/'+row.version+'">문서 내려받기</a>';
    if(row!==latest){
     entry.innerHTML+='<details><summary>현재 버전과 차이 '+fields.length+'개</summary>'+fields.map(k=>'<h3>'+esc(names[k]||k)+'</h3><pre class="preserve-text">'+esc(JSON.stringify(row[k],null,2))+'\n→ '+esc(JSON.stringify(latest[k],null,2))+'</pre>').join('')+'</details>';
@@ -314,6 +314,7 @@ showHistory=async function(id){
      entry.append(button);
     }
    }
+   if(row.batchChange)entry.append(batchHistory(row.batchChange));
    $('.dialog-body',dialog).append(entry);
   }
   dialog.showModal();

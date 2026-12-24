@@ -99,3 +99,58 @@ class Analysis(unittest.TestCase):
             self.req(self.one+'/preview','POST',dict(version=2,proposal='승인 절차 추가'),409)
         self.assertFalse(self.req(self.url))
 
+
+    def batch_plan(self):
+        self.setup_items()
+        self.c=self.req('/requirements','POST',dict(self.b,title='재고 복구'),201)
+        edits=[dict(peer=x['id'],field='expected',quote='환불 접수',change='24시간',impact='지연',
+                    revision='24시간 후 접수',check='대기 확인',risk='높음') for x in (self.b,self.c)]
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=edits)):
+            data=self.req(self.one+'/preview','POST',dict(version=2,proposal='24시간 후 취소'))
+        self.assertEqual(data['choices'][0]['after'],'취소 시 24시간 후 접수')
+        self.approve=self.one+'/approve'
+        self.body=dict(token=data['approvalToken'],reason='QA 변경 승인',
+            selected=[dict(index=-1,field='expected',after='24시간 후 취소'),dict(index=0,after='취소 시 24시간 후 환불')])
+
+    def test_batch_history_and_selection(self):
+        self.batch_plan()
+        self.req(self.approve,'POST',dict(self.body,selected=[dict(index=99,after='x')]),400)
+        self.req(self.approve,'POST',dict(self.body,selected=[]),400)
+        event=self.req(self.approve,'POST',self.body)
+        self.req(self.approve,'POST',self.body,409)
+        self.assertEqual(event['versions'],{self.a['id']:[2,3],self.b['id']:[1,2]})
+        rows={r['id']:r for r in self.req('/requirements')}
+        self.assertEqual(rows[self.c['id']]['version'],1)
+        self.assertEqual(rows[self.a['id']]['expected'],'24시간 후 취소')
+        b=rows[self.b['id']]
+        self.assertEqual(b['batchChange']['id'],event['id'])
+        self.assertEqual(b['batchChange']['by'],'admin')
+        self.assertEqual(b['status'],'검토')
+        self.assertTrue(b['retest'])
+        url='/requirements/'+self.b['id']
+        self.assertEqual(self.req(url)['expected'],'취소 시 24시간 후 환불')
+        self.req(url,'PUT',dict(b,title='수동 변경'))
+        versions=self.req(url+'/history')
+        self.assertEqual([x['version'] for x in versions],[3,2,1])
+        edit=versions[1]['batchChange']['fields'][0]
+        self.assertEqual(edit['before'],versions[2]['expected'])
+        self.assertEqual(edit['after'],versions[1]['expected'])
+        latest=next(n for n in self.req('/backups')['files'] if n.endswith('latest.zip'))
+        restored=self.req('/backups','POST',dict(restore=latest))
+        recovered=system.app.Store(system.Path(restored['copy']))
+        self.assertEqual(recovered.get(b['id'],2)['batchChange']['id'],event['id'])
+
+    def test_batch_failure_and_conflict(self):
+        self.batch_plan()
+        before=self.req('/requirements')
+        with patch.object(system.app,'markdown',side_effect=['ok',OSError('disk full')]):
+            self.req(self.approve,'POST',self.body,503)
+        self.assertEqual(before,self.req('/requirements'))
+        self.req('/requirements/'+self.c['id'],'PUT',dict(self.c,title='동시 수정'))
+        self.req(self.approve,'POST',self.body,409)
+        self.assertEqual(self.req('/requirements/'+self.a['id'])['version'],2)
+        self.assertEqual(self.req('/requirements/'+self.b['id'])['version'],1)
+        self.req('/users','POST',dict(username='member',name='일반',role='member',password='member-password-123'))
+        self.req('/login','POST',dict(username='member',password='member-password-123'))
+        self.req(self.approve,'POST',self.body,403)
+

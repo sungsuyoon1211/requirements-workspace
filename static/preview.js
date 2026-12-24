@@ -72,7 +72,7 @@ function openPreview(item){
  const dialog=document.createElement('dialog');
  dialog.id='change-preview';
  dialog.innerHTML='<div class="row spread"><h2>변경 전 영향 분석</h2><button type="button" data-close>닫기</button></div><strong>'+esc(item.title)+' · v'+item.version+'</strong>'+
- '<p class="help">저장된 버전과 아래 변경안을 비교합니다. 변경안과 프로젝트 요건 요약을 연결된 AI에 보내며 사용량이 발생할 수 있습니다. 변경안과 분석 결과는 작업소에 저장되지 않습니다.</p>'+
+ '<p class="help">저장된 버전과 아래 변경안을 비교합니다. 변경안과 프로젝트 요건 요약을 연결된 AI에 보내며 사용량이 발생할 수 있습니다. 관리자가 선택한 변경만 승인 시 새 버전과 이력에 기록됩니다.</p>'+
  '<label>변경하려는 내용<textarea rows="3" placeholder="예시 · 배송 전에는 즉시 취소할 수 있었지만, 앞으로는 팀장 승인 후에만 취소를 확정합니다."></textarea></label>'+
  '<div class="row"><button type="button" class="primary" data-run>AI 영향 분석</button><span role="status"></span></div><div data-result></div>';
  document.body.append(dialog);
@@ -90,6 +90,7 @@ function openPreview(item){
    if(!dialog.open||current!==generation||pid!==selectedProject)return;
    status.textContent='사전 검토용 · 원본 변경 없음';
    previewResult(result,data);
+   approvalPanel(dialog,result,data,pid);
    result.scrollIntoView({block:'start'});
   }catch(e){if(current===generation)status.textContent=e.message}
   finally{if(current===generation)run.disabled=false}

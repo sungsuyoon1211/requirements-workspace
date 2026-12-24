@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import project_model
 import ai_guide
 import impact_analysis
+import change_batch
 import interview
 import backup
 import ontology
@@ -243,6 +244,11 @@ def markdown(item):
         lines += ['## 인터뷰 근거', f"{root} · {link['id']} · 응답 {link['turn']} · {link['level']} · 반영 v{link['version']}"]
         for e in link['citations']:
             lines += [f"- {e['name']} ({e['sourceId']}, {e['start']}–{e['end']}) · {e['quote']}", '  SHA256 '+e['digest']]
+    if item.get('batchChange'):
+        batch=item['batchChange']
+        lines+=['','## 일괄 변경',batch['id']+' · '+batch['by']+' · '+batch['at']]
+        for entry in batch['fields']:
+            lines+=['### '+' / '.join(map(str,entry['path'])),'변경 전',entry['before'],'변경 후',entry['after'],'재검수',entry['check']]
     return '\n'.join(lines)
 
 class Store:
@@ -267,7 +273,10 @@ class Store:
         if not re.fullmatch(r'REQ-[A-F0-9]{12}', rid):
             raise Problem('요건 ID가 올바르지 않습니다.', 404)
         folder = self.folder(rid)
-        return sorted(p for p in folder.glob('v*') if re.fullmatch(r'v\d{6}', p.name) and p.is_dir())
+        paths=[p for p in folder.glob('v*') if re.fullmatch(r'v\d{6}', p.name) and p.is_dir()]
+        pid=folder.parent.name if folder.parent.name.startswith('PRJ-') else None
+        paths.extend(v for _,v in project_model.batch_versions(self.archive(),pid,rid))
+        return sorted(paths,key=lambda p:p.name)
 
     def folder(self,rid):
         old=self.archive()/rid
@@ -308,7 +317,7 @@ class Store:
         if not archive.is_dir(): raise Problem('아카이브 경로에 연결할 수 없습니다. 관리자에게 문의해 주세요.',503)
         return sorted((dict(r,readiness=readiness(r)) for r in project_model.latest(archive,pid)),key=lambda r:r['updatedAt'],reverse=True)
 
-    def save(self, payload, user, rid=None):
+    def save(self, payload, user, rid=None, *, prepare=False):
         with self.lock:
             old = self.get(rid) if rid else None
             if old: self.authorize(old['projectId'],user,True)
@@ -367,6 +376,7 @@ class Store:
             item.update(id=rid or 'REQ-'+secrets.token_hex(6).upper(), version=old['version']+1 if old else 1,
                         createdAt=old['createdAt'] if old else now(), createdBy=old['createdBy'] if old else user['username'],
                         updatedAt=now(), updatedBy=user['username'])
+            if prepare:return item
             archive = self.archive()
             if not archive.is_dir():
                 raise Problem('아카이브가 연결되지 않아 저장하지 못했습니다.', 503)
@@ -449,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         store = self.server.store
         path = urlsplit(self.path).path
-        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js','/impact-map.css','/impact-map.js','/preview.js'):
+        if self.command=='GET' and path in ('/delivery.js','/delivery.css','/impact.js','/impact-map.css','/impact-map.js','/preview.js','/approval.js'):
             return self.send((ROOT/'static'/path[1:]).read_bytes(),kind='text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8')
         if self.command=='GET' and path=='/wiki.js':
             return self.send((ROOT/'static/wiki.js').read_bytes(),kind='text/javascript; charset=utf-8')
@@ -545,7 +555,14 @@ class Handler(BaseHTTPRequestHandler):
             store.authorize(scoped[1],user,self.command!='GET')
         preview=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact/(REQ-[A-F0-9]{12})/preview',path)
         if preview and self.command=='POST':
-            return self.send(impact_analysis.preview(store,user,preview[1],preview[2],body,Problem))
+            result=impact_analysis.preview(store,user,preview[1],preview[2],body,Problem)
+            if user['role']=='admin':
+                change_batch.remember(sess,result,body,preview[1])
+            return self.send(result)
+        approval=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact/(REQ-[A-F0-9]{12})/approve',path)
+        if approval and self.command=='POST':
+            self.admin(user)
+            return self.send(change_batch.approve(store,user,sess,approval[1],approval[2],body,Problem,atomic_json,markdown,now))
         impact=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact(?:/(REQ-[A-F0-9]{12}))?',path)
         if impact:
             return impact_analysis.route(self,store,user,impact[1],impact[2],body,Problem,atomic_json,now)

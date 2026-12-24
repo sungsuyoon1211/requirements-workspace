@@ -344,7 +344,7 @@ def route(h,path,body,user,store,Problem,atomic_json,now,lock):
                     continue
                 sessions.append(previous)
                 todo.append(previous.get('continuedFrom'))
-            related=[{k:v for k,v in r.items() if k!='guideLinks'} for r in project_model.latest(store.archive(),pid)]
+            related=[{k:v for k,v in r.items() if k not in ('guideLinks','batchChange')} for r in project_model.latest(store.archive(),pid)]
             ontology.enrich(related)
             import delivery
             root_delivery=delivery.folder(store,pid)
@@ -359,7 +359,7 @@ def route(h,path,body,user,store,Problem,atomic_json,now,lock):
                 current_base=next((r for r in project_model.latest(store.archive(),pid) if item.get('rootSessionId',sid) in r.get('guideLinks',{})),{})
             def make_context(rollover):
                 history=item['messages']
-                raw_context={'definitionLevel':level,'definitionCriteria':requirement_levels.PROFILES[level],'project':project,'sources':sources,'existingRequirements':related,'baseRequirement':{k:v for k,v in current_base.items() if k!='guideLinks'},
+                raw_context={'definitionLevel':level,'definitionCriteria':requirement_levels.PROFILES[level],'project':project,'sources':sources,'existingRequirements':related,'baseRequirement':{k:v for k,v in current_base.items() if k not in ('guideLinks','batchChange')},
                         'draftTextLimits':{k:{'current':len(((item.get('result') or {}).get('draft') or {}).get(k,'')),'max':schema()['properties']['draft']['properties'][k].get('maxLength')} for k in FIELDS},'previousDraft':item['result'],'collectionLimits':{k:{'current':len((item.get('result') or {}).get(k,[])),'max':schema()['properties'][k].get('maxItems')} for k in DELTA_LISTS},'conversation':history+[{'role':'user','text':message}],
                         'continuation':{'continued':rollover or bool(item.get('continuedFrom')),
                                         'instruction':'최신 전체 초안과 미정 질문을 기준으로 이어간다. 이미 정한 내용을 반복 질문하지 않는다. 생략된 대화의 내용을 추측하지 않는다.'}}
