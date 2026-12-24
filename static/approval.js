@@ -116,14 +116,14 @@ async function renderBatchHistory(){
    list.replaceChildren();
    for(const g of visible){
     const panel=document.createElement('details');panel.className='panel change-group';panel.open=show&&!q?show===g.id:!list.childElementCount;
-    panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원 '+(g.restoreIds||g.items).length+'건 · 연관 수정 '+(g.adjustedIds||[]).length+'건':'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
-     '<div class="group-body formstack"><p>'+esc(g.proposal)+'</p>'+
-     (admin?'<p class="help">선택한 요건에서 이 묶음이 바꾼 필드만 변경 전 내용으로 되돌립니다. 다른 필드는 유지하며 새 검토 버전으로 저장합니다. 이후 같은 항목을 수정했다면 개별 이력을 확인하세요.</p><div class="row"><button data-all>전체 선택</button><button data-clear>선택 해제</button></div>':'')+'</div>';
+    panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원 '+(g.restoreIds||g.items).length+'건 · 연관 수정 '+(g.adjustedIds||[]).length+'건'+(g.mergeIds?.length?' · AI 병합 '+g.mergeIds.length+'건':'')+(g.keptIds?.length?' · 유지 '+g.keptIds.length+'건':''):'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
+     '<div class="group-body formstack"><p>'+esc(g.proposal)+'</p>'+(g.keptTitles?.length?'<p>현재 유지 · '+esc(g.keptTitles.join(' / '))+'</p>':'')+
+     (admin?'<p class="help">선택한 요건에서 이 묶음이 바꾼 필드만 변경 전 내용으로 되돌립니다. 다른 필드는 유지하며 새 검토 버전으로 저장합니다. 같은 항목이 이후 수정됐다면 분석 화면에서 유지·복원·AI 병합을 선택하세요.</p><div class="row"><button data-all>전체 선택</button><button data-clear>선택 해제</button></div>':'')+'</div>';
     list.append(panel);
     const body=$('.group-body',panel);
     for(const i of g.items){
      const row=document.createElement('section');row.className='change-option';
-     row.innerHTML='<div class="row spread"><label class="row">'+(admin?'<input type="checkbox" value="'+i.id+'" '+(i.blocked?'disabled':'')+'>':'')+'<strong>'+esc(i.title)+(g.adjustedIds?.includes(i.id)?' · 연관 수정':'')+'</strong> · v'+i.before+' → v'+i.after+'</label><button data-history>개별 이력</button></div>'+
+     row.innerHTML='<div class="row spread"><label class="row">'+(admin?'<input type="checkbox" value="'+i.id+'" '+(i.blocked&&!i.resolvable?'disabled':'')+'>':'')+'<strong>'+esc(i.title)+(g.mergeIds?.includes(i.id)?' · AI 병합':g.adjustedIds?.includes(i.id)?' · 연관 수정':'')+'</strong> · v'+i.before+' → v'+i.after+'</label><button data-history>개별 이력</button></div>'+
       '<small>'+esc(i.id)+' · 현재 v'+i.current+' · '+esc(i.blocked||(i.current===i.after?'복원 가능':'다른 항목의 후속 수정 유지'))+'</small>'+
       i.fields.map(f=>'<strong>'+esc(fieldLabel(f.path))+'</strong><div class="before-after"><div>변경 전 · 복원할 내용<pre>'+esc(f.before||'미기재')+'</pre></div><div>변경 후<pre>'+esc(f.after)+'</pre></div></div>'+
        (f.current!==f.after?'<div>현재 내용<pre class="preserve-text">'+esc(f.current??'항목 없음')+'</pre></div>':'')).join('');
@@ -186,37 +186,60 @@ async function reviewRestore(g,chosen,reason,url){
    status.insertAdjacentHTML('beforeend','<details><summary>후속 변경 요건 보기</summary>'+data.rows.filter(r=>r.id in data.later).map(r=>'<p>'+esc(r.title)+' · '+(data.later[r.id]?'v'+data.later[r.id]:'신규 또는 같은 시각 등록')+' → v'+r.version+'</p>').join('')+'</details>');
   }
   previewResult($('[data-graph]',dialog),data);
-  panel.innerHTML='<h3>복원 내용 확인</h3>'+chosen.map(i=>'<article class="change-option"><strong>'+esc(i.currentTitle)+' · v'+i.current+' → v'+(i.current+1)+'</strong>'+i.fields.map(f=>'<span>'+esc(fieldLabel(f.path))+'</span><div class="before-after"><div>현재<pre>'+esc(f.current)+'</pre></div><div>복원 후<pre>'+esc(f.before||'미기재')+'</pre></div></div>').join('')+'</article>').join('')+
-   '<h3>함께 수정할 연관 요건</h3><p>선택한 수정만 복원과 함께 새 검토 버전으로 저장합니다. 변경 후 문구를 직접 다듬을 수 있습니다.</p>';
-  if(data.suggestions.length>data.choices.length)panel.insertAdjacentHTML('beforeend','<p role="alert">위치가 불명확하거나 후속 수정 보호가 필요한 제안 등 '+(data.suggestions.length-data.choices.length)+'건은 개별 검토하세요.</p>');
-  if(!data.choices.length)panel.insertAdjacentHTML('beforeend','<p>일괄 수정 가능한 제안이 없습니다.</p>');
+  panel.innerHTML='<h3>요건별 해결 방법</h3><p>충돌이 있으면 현재 내용을 기본으로 유지합니다. 그래프는 전체 복원 가정에 따른 분석입니다. 선택 조합에 따라 영향이 달라질 수 있습니다.</p>';
+  const modes={keep:'현재 내용 유지',restore:'이전 내용 복원',merge:'AI 제안 내용으로 병합'};
+  const selectors=Object.entries(data.cards).map(([id,card])=>{
+   const row=document.createElement('article');row.className='change-option';
+   const changes=new Map([...card.restore,...card.merge].map(x=>[JSON.stringify(x.path),x]));
+   const compare=(list,path,original)=>list.find(x=>JSON.stringify(x.path)===path)?.after??original;
+   row.innerHTML='<strong>'+esc(names.get(id))+' · '+esc(id)+(card.conflict?' · 충돌 검토':'')+'</strong>'+
+    [...changes].map(([path,f])=>'<span>'+esc(fieldLabel(f.path))+'</span><div class="before-after resolution">'+
+     '<div>현재<pre>'+esc(f.before||'미기재')+'</pre></div>'+
+     (card.restore.length?'<div>이전'+(card.prior?' v'+card.prior:'')+'<pre>'+esc(compare(card.restore,path,f.before)||'미기재')+'</pre></div>':'')+
+     (card.merge.length?'<div>AI 병합안<pre>'+esc(compare(card.merge,path,f.before))+'</pre></div>':'')+'</div>').join('')+
+    (card.merge.length?card.merge.map(x=>'<p>'+esc(x.impact)+'</p><small>재검수 · '+esc(x.check)+'</small>').join(''):
+     card.conflict?'<p>'+esc(card.notes.join(' ')||'AI 병합안이 없거나 검증할 수 없습니다. 현재 내용과 복원안을 직접 비교하세요.')+'</p>':'')+
+    (!card.restore.length?'<small>변경 당시와 다른 이전 값 또는 안전하게 복원할 위치를 확인할 수 없습니다.</small>':'')+
+    '<div class="row" role="radiogroup" aria-label="'+esc(names.get(id))+' 해결 방법">'+Object.entries(modes).map(([value,label])=>
+     '<label class="row"><input type="radio" name="choice-'+id+'" value="'+value+'" '+(value===(card.conflict?'keep':'restore')?'checked ':'')+
+     (value!=='keep'&&!card[value].length?'disabled':'')+'>'+label+'</label>').join('')+'</div>';
+   panel.append(row);return {id,row};
+  });
+  const decisions=()=>Object.fromEntries(selectors.map(({id,row})=>[id,$('input:checked',row).value]));
+  if(data.choices.some(c=>!data.cards[c.id]))panel.insertAdjacentHTML('beforeend','<h3>함께 수정할 연관 요건</h3><p>선택한 수정만 저장합니다. 변경 후 문구를 직접 다듬을 수 있습니다.</p>');
+  if(data.suggestions.length>data.choices.length)panel.insertAdjacentHTML('beforeend','<small>위치가 불분명하거나 후속 수정 보호가 필요한 제안은 그래프에서 개별 확인하세요.</small>');
   const controls=data.choices.map((c,index)=>{
+   if(data.cards[c.id])return null;
    const s=data.suggestions.find(x=>x.peer===c.id&&x.field===c.path[0]);
    const row=document.createElement('article');row.className='change-option';
    row.innerHTML='<label class="row"><input type="checkbox"><strong>'+esc(names.get(c.id))+' · '+esc(fieldLabel(c.path))+' · '+esc(s.conflict)+' / '+esc(c.risk)+'</strong></label>'+
     '<p>'+esc(c.impact)+'</p><div class="before-after"><div>현재<pre>'+esc(c.before)+'</pre></div><label>변경 후<textarea rows="3"></textarea></label></div><small>재검수 · '+esc(c.check)+'</small>';
    const input=$('textarea',row);input.value=c.after;panel.append(row);
    return {row,index,input,id:c.id,check:$('input',row)};
-  });
+  }).filter(Boolean);
   panel.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" data-ack>충돌 경고와 미선택 항목을 검토했습니다.</label><button class="primary" data-commit></button><p role="alert" data-error></p>');
   const commit=$('[data-commit]',panel),ack=$('[data-ack]',panel),error=$('[data-error]',panel);
   const selected=()=>controls.filter(x=>x.check.checked);
   function refresh(e){
    if(e&&e.target!==ack)ack.checked=false;
    for(const c of controls)c.row.classList.toggle('chosen',c.check.checked);
-   commit.textContent='복원 '+chosen.length+'건 · 연관 요건 수정 '+new Set(selected().map(x=>x.id)).size+'건 승인';
-   commit.disabled=!ack.checked;
+   const picks=decisions(),values=Object.values(picks);
+   for(const {id,row} of selectors)row.classList.toggle('chosen',picks[id]!=='keep');
+   commit.textContent=Object.keys(modes).map((v,i)=>['유지','복원','AI 병합'][i]+' '+values.filter(x=>x===v).length+'건').join(' · ')+
+    ' · 연관 수정 '+new Set(selected().map(x=>x.id)).size+'건 승인';
+   commit.disabled=!ack.checked||(!selected().length&&values.every(x=>x==='keep'));
   }
   panel.oninput=refresh;refresh();
   commit.onclick=async()=>{
-   if(!ack.checked)return;
+   if(commit.disabled)return;
    const edits=selected().map(x=>({index:x.index,after:x.input.value}));
    const titles=[...new Set(selected().map(x=>names.get(x.id)))];
-   if(!confirm('복원 · '+chosen.map(i=>i.currentTitle).join(', ')+'\n연관 수정 · '+(titles.join(', ')||'없음')+'\n선택한 내용을 함께 저장할까요? 승인본은 유지되며 재검수가 필요합니다.'))return;
+   const summary=Object.entries(decisions()).map(([id,v])=>modes[v]+' · '+names.get(id)).join('\n');
+   if(!confirm(summary+'\n연관 수정 · '+(titles.join(', ')||'없음')+'\n선택한 결과를 함께 저장할까요? 변경된 요건은 재검수가 필요합니다.'))return;
    dialog.oncancel=e=>e.preventDefault();
-   const buttons=[...dialog.querySelectorAll('input,button,textarea,select')];buttons.forEach(x=>x.disabled=true);
+   const buttons=[...dialog.querySelectorAll('input:enabled,button:enabled,textarea:enabled,select:enabled')];buttons.forEach(x=>x.disabled=true);
    let saved;
-   try{saved=await api(base+'/restore','POST',{versions,reason,token:data.token,edits})}
+   try{saved=await api(base+'/restore','POST',{versions,reason,token:data.token,edits,decisions:decisions()})}
    catch(e){dialog.oncancel=null;buttons.forEach(x=>x.disabled=false);error.textContent=e.message;return}
    dialog.close();focusedBatch=saved.id;
    try{await load();toast(commit.textContent+' 완료'+(saved.backupWarning?' · 자동 백업 실패':''))}

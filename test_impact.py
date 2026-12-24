@@ -217,7 +217,7 @@ class Analysis(unittest.TestCase):
             change=self.a['expected'],conflict='충돌',risk='높음',impact='시점 충돌',revision='취소 후 즉시 복구',check='승인 시점 검수')
         with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=[suggestion])) as model:
             data=self.req(self.review,'POST',self.restoreBody)
-            self.assertIn(self.c['id'],model.call_args.args[2]['later'])
+            self.assertIn(self.c['id'],model.call_args_list[0].args[2]['later'])
         self.assertEqual(data['suggestions'],[suggestion])
         self.assertEqual(data['later'][self.c['id']],1)
         self.assertEqual(len(data['choices']),1)
@@ -267,3 +267,49 @@ class Analysis(unittest.TestCase):
         self.assertFalse(saved['adjustedIds'])
         self.assertEqual(self.req('/requirements/'+self.c['id'])['version'],2)
 
+
+    def conflict_plan(self,configured=True):
+        self.restore_plan()
+        a,b=self.a['id'],self.b['id']
+        item=self.req('/requirements/'+a)
+        self.req('/requirements/'+a,'PUT',dict(item,expected='본인 확인 후 취소'))
+        self.versions[a]=4
+        def respond(*args,**kwargs):
+            if 'resolutions' not in args[2]:return dict(suggestions=[])
+            field=args[2]['resolutions'][a]['fields'][0]
+            self.assertEqual((field['previous'],field['current']),('팀장 승인 후 취소','본인 확인 후 취소'))
+            return dict(suggestions=[dict(id=a,index=0,merged='팀장 승인과 본인 확인 후 취소',reason='두 승인 조건 보존',check='승인과 본인 확인 검증')])
+        with patch.object(ai_guide,'status',return_value=dict(configured=configured)),patch.object(ai_guide,'call_model',side_effect=respond):
+            data=self.req(self.undo.replace('/restore','/preview'),'POST',self.restoreBody)
+        self.assertTrue(data['cards'][a]['conflict'])
+        self.assertEqual(bool(data['cards'][a]['merge']),configured)
+        return dict(self.restoreBody,token=data['token'],decisions={a:'merge',b:'keep'})
+
+    def test_resolve_merge_and_keep(self):
+        body=self.conflict_plan()
+        a,b=self.a['id'],self.b['id']
+        for bad in [{a:'merge'},{a:'keep',b:'keep'},{a:'restore',b:'merge'},{a:'other',b:'keep'}]:
+            self.req(self.undo,'POST',dict(body,decisions=bad),400)
+        saved=self.req(self.undo,'POST',body)
+        self.assertEqual((saved['mergeIds'],saved['keptIds'],saved['restoreIds']),([a],[b],[]))
+        self.assertEqual(self.req('/requirements/'+b)['version'],2)
+        item=self.req('/requirements/'+a)
+        self.assertEqual(item['expected'],'팀장 승인과 본인 확인 후 취소')
+        self.assertEqual(item['batchChange']['fields'][0]['before'],'본인 확인 후 취소')
+        self.req(self.undo,'POST',body,409)
+
+    def test_resolve_without_ai(self):
+        body=self.conflict_plan(False)
+        self.req(self.undo,'POST',body,400)
+        body['decisions'][self.a['id']]='restore'
+        self.req(self.undo,'POST',body)
+        self.assertEqual(self.req('/requirements/'+self.a['id'])['expected'],self.a['expected'])
+
+    def test_resolve_peer_and_restore(self):
+        body=self.restore_impact()
+        a,b,c=self.a['id'],self.b['id'],self.c['id']
+        body.update(decisions={a:'restore',b:'keep',c:'merge'})
+        self.req(self.undo,'POST',body,409)
+        saved=self.req(self.undo,'POST',dict(body,edits=[]))
+        self.assertEqual((saved['restoreIds'],saved['keptIds'],saved['mergeIds']),([a],[b],[c]))
+        self.assertEqual(self.req('/requirements/'+c)['expected'],'취소 후 즉시 복구')

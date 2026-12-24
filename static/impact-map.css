@@ -89,3 +89,8 @@
 .batch-list .group-body .help{font-size:13px;line-height:1.55}
 .batch-list .group-body{padding:16px 22px}
 
+.resolution{grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+.resolution pre{height:auto}
+#change-preview .change-option input[type=radio]{width:18px;height:18px;margin:0;accent-color:#6443cb}
+#change-preview .change-option label:has(input[type=radio]){display:flex;flex-direction:row;align-items:center;gap:7px;padding:8px}
+#change-preview label:has(input[type=radio]:disabled){opacity:.6}
