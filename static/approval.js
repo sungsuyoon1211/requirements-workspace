@@ -75,5 +75,94 @@ function batchHistory(change){
  '<p>상태 · '+esc(change.previousStatus)+' → 검토</p>'+
  change.fields.map(x=>'<h4>'+esc(fieldLabel(x.path))+'</h4><div class="before-after"><div>변경 전<pre>'+esc(x.before)+'</pre></div><div>변경 후<pre>'+esc(x.after)+'</pre></div></div>'+
  (x.suggested&&x.suggested!==x.after?'<p>AI 원안 · '+esc(x.suggested)+'</p>':'')+'<p>재검수 · '+esc(x.check)+'</p>').join('');
+ const button=document.createElement('button');button.textContent='일괄 변경 이력에서 보기';
+ button.onclick=()=>{
+  const editor=$('#editor');
+  if(editor.open&&dirty&&!confirm('작성 중인 입력을 닫고 변경 이력으로 이동할까요?'))return;
+  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
+  openBatchHistory(change.id);
+ };
+ details.append(button);
  return details;
 }
+
+const beforeHistoryShell=shell;
+let focusedBatch='';
+function openBatchHistory(id=''){
+ focusedBatch=id;workspaceView='batches';shell();
+}
+shell=function(){
+ beforeHistoryShell();
+ if(!projectNow())return;
+ const b=document.createElement('button');
+ b.textContent='일괄 변경 이력';b.onclick=()=>openBatchHistory();
+ $('.nav').append(b);
+ if(workspaceView==='batches'){b.className='active';renderBatchHistory()}
+};
+async function renderBatchHistory(){
+ const box=$('#content'),url='/projects/'+selectedProject+'/batches',admin=me.role==='admin';
+ box.innerHTML='<div class="hero"><div><div class="eyebrow">CHANGE HISTORY</div><h1>일괄 변경 이력</h1><p>변경 번호별로 승인된 내용과 복원 기록을 확인하세요.</p></div><button data-reload>새로고침</button></div>'+
+ '<div class="batch-list formstack"><input type="search" placeholder="요건명, ID, 변경 번호, 사유, 승인자 검색" aria-label="변경 이력 검색"><p role="status">이력을 불러오고 있습니다…</p><div class="groups"></div></div>';
+ const search=$('input',box),list=$('.groups',box),msg=$('[role=status]',box);
+ $('[data-reload]',box).onclick=()=>openBatchHistory();
+ try{
+  const groups=await api(url);
+  if(!list.isConnected)return;
+  const show=focusedBatch;focusedBatch='';
+  function render(){
+   const q=search.value.trim().toLowerCase();
+   const visible=groups.filter(g=>[g.id,g.by,g.reason,g.proposal,...g.items.flatMap(i=>[i.id,i.title,i.currentTitle])].join(' ').toLowerCase().includes(q));
+   msg.textContent=groups.length?'변경 묶음 '+visible.length+'건 · '+visible.reduce((s,g)=>s+g.items.length,0)+'건의 요건 변경':'아직 일괄 승인된 변경이 없습니다.';
+   list.replaceChildren();
+   for(const g of visible){
+    const panel=document.createElement('details');panel.className='panel change-group';panel.open=show&&!q?show===g.id:!list.childElementCount;
+    panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원':'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
+     '<div class="group-body formstack"><p>'+esc(g.proposal)+'</p>'+
+     (admin?'<p class="help">선택한 요건에서 이 묶음이 바꾼 필드만 변경 전 내용으로 되돌립니다. 다른 필드는 유지하며 새 검토 버전으로 저장합니다. 이후 같은 항목을 수정했다면 개별 이력을 확인하세요.</p><div class="row"><button data-all>전체 선택</button><button data-clear>선택 해제</button></div>':'')+'</div>';
+    list.append(panel);
+    const body=$('.group-body',panel);
+    for(const i of g.items){
+     const row=document.createElement('section');row.className='change-option';
+     row.innerHTML='<div class="row spread"><label class="row">'+(admin?'<input type="checkbox" value="'+i.id+'" '+(i.blocked?'disabled':'')+'>':'')+'<strong>'+esc(i.title)+'</strong> · v'+i.before+' → v'+i.after+'</label><button data-history>개별 이력</button></div>'+
+      '<small>'+esc(i.id)+' · 현재 v'+i.current+' · '+esc(i.blocked||(i.current===i.after?'복원 가능':'다른 항목의 후속 수정 유지'))+'</small>'+
+      i.fields.map(f=>'<strong>'+esc(fieldLabel(f.path))+'</strong><div class="before-after"><div>변경 전 · 복원할 내용<pre>'+esc(f.before||'미기재')+'</pre></div><div>변경 후<pre>'+esc(f.after)+'</pre></div></div>'+
+       (f.current!==f.after?'<div>현재 내용<pre class="preserve-text">'+esc(f.current??'항목 없음')+'</pre></div>':'')).join('');
+     $('[data-history]',row).onclick=()=>showHistory(i.id);body.append(row);
+    }
+    if(!admin)continue;
+    const checks=[...body.querySelectorAll('input[type=checkbox]:not(:disabled)')];
+    const all=$('[data-all]',body),clear=$('[data-clear]',body);
+    if(!checks.length){all.parentElement.remove();continue}
+    all.textContent=checks.length===g.items.length?'전체 선택':'복원 가능 항목 전체 선택 ('+checks.length+'건)';
+    body.insertAdjacentHTML('beforeend','<label>복원 사유<input data-why placeholder="예시 · 고객 요청으로 기존 환불 기준 유지"></label><button class="primary" data-restore>선택 복원</button><p role="alert"></p>');
+    const reason=$('[data-why]',body),restore=$('[data-restore]',body),error=$('[role=alert]',body);
+    function update(){
+     const n=checks.filter(c=>c.checked).length;
+     for(const c of checks)c.closest('section').classList.toggle('chosen',c.checked);
+     restore.disabled=!n||!reason.value.trim();
+     restore.textContent=(n===g.items.length?'전체':'선택')+' '+n+'건 복원';
+    }
+    all.onclick=()=>{checks.forEach(c=>c.checked=true);update()};
+    clear.onclick=()=>{checks.forEach(c=>c.checked=false);update()};
+    body.oninput=update;body.onchange=update;update();
+    restore.onclick=async()=>{
+     const chosen=g.items.filter(i=>checks.some(c=>c.checked&&c.value===i.id));
+     if(!chosen.length||!reason.value.trim()||!confirm(chosen.map(i=>i.title+' · v'+i.current+' → v'+(i.current+1)).join('\n')+'\n\n'+chosen.length+'건을 변경 전 내용으로 복원할까요? 기존 승인본은 유지되고 재검수가 필요합니다.'))return;
+     const controls=[...body.querySelectorAll('input:not(:disabled),button:not(:disabled)')];
+     controls.forEach(el=>el.disabled=true);error.textContent='복원 중…';
+     let event;
+     try{
+      event=await api(url+'/'+g.id+'/restore','POST',{reason:reason.value.trim(),versions:Object.fromEntries(chosen.map(i=>[i.id,i.current]))});
+     }catch(err){controls.forEach(el=>el.disabled=false);error.textContent=err.message;return}
+     if(!box.isConnected)return;
+     focusedBatch=event.id;
+     try{await load();toast(chosen.length+'건 복원 완료'+(event.backupWarning?' · 자동 백업 실패':''))}
+     catch{error.textContent='복원 완료 · 화면을 새로고침하세요.'}
+    };
+   }
+  }
+  search.oninput=render;render();
+  if(show)list.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
+ }catch(e){msg.textContent=e.message}
+}
+
