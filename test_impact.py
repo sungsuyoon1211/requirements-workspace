@@ -208,3 +208,62 @@ class Analysis(unittest.TestCase):
         self.req('/login','POST',dict(username='member',password='member-password-123'))
         self.req(self.undo,'POST',dict(reason='복원',versions={b:2}),403)
 
+
+    def restore_impact(self):
+        self.restore_plan()
+        self.c=self.req('/requirements/'+self.c['id'],'PUT',dict(self.c,expected='취소 24시간 후 재고 복구'))
+        self.review=self.undo.replace('/restore','/preview')
+        suggestion=dict(source=self.a['id'],peer=self.c['id'],field='expected',quote='취소 24시간 후 재고 복구',
+            change=self.a['expected'],conflict='충돌',risk='높음',impact='시점 충돌',revision='취소 후 즉시 복구',check='승인 시점 검수')
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=[suggestion])) as model:
+            data=self.req(self.review,'POST',self.restoreBody)
+            self.assertIn(self.c['id'],model.call_args.args[2]['later'])
+        self.assertEqual(data['suggestions'],[suggestion])
+        self.assertEqual(data['later'][self.c['id']],1)
+        self.assertEqual(len(data['choices']),1)
+        self.assertEqual(len(self.req(self.history)),1)
+        return dict(self.restoreBody,token=data['token'],edits=[dict(index=0,after='승인 즉시 재고 복구')])
+
+    def test_combined_restore(self):
+        body=self.restore_impact()
+        self.req(self.undo,'POST',dict(body,edits=[dict(index=1,after='오류')]),400)
+        self.req(self.undo,'POST',dict(body,versions={self.a['id']:3}),409)
+        with patch.object(system.app,'markdown',side_effect=['ok','ok',OSError('disk full')]):
+            self.req(self.undo,'POST',body,503)
+        self.assertEqual(len(self.req(self.history)),1)
+        saved=self.req(self.undo,'POST',body)
+        self.assertEqual(saved['adjustedIds'],[self.c['id']])
+        self.assertEqual(set(saved['restoreIds']),set(self.versions))
+        for r in [self.a,self.b]:
+            self.assertEqual(self.req('/requirements/'+r['id'])['expected'],r['expected'])
+        c=self.req('/requirements/'+self.c['id'])
+        self.assertEqual(c['expected'],'승인 즉시 재고 복구')
+        self.assertEqual(c['batchChange']['id'],saved['id'])
+        self.assertTrue(c['retest'])
+        self.req(self.undo,'POST',body,409)
+
+    def test_restore_retained_field(self):
+        self.restore_plan()
+        a=self.a['id']
+        current=self.req('/requirements/'+a)
+        self.req('/requirements/'+a,'PUT',dict(current,title='취소 대기 의무'))
+        self.versions[a]=4
+        suggestion=dict(source=a,peer=a,field='title',quote='취소 대기 의무',
+            change=self.a['expected'],conflict='충돌',risk='높음',impact='시점 충돌',revision='즉시 취소',check='시점 검수')
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=[suggestion])):
+            data=self.req(self.undo.replace('/restore','/preview'),'POST',self.restoreBody)
+        self.assertEqual(data['suggestions'],[suggestion])
+        self.assertFalse(data['choices'])
+
+    def test_restore_stale_peer(self):
+        body=self.restore_impact()
+        self.req('/requirements/'+self.c['id'],'PUT',dict(self.c,title='후속 수정'))
+        self.req(self.undo,'POST',body,409)
+        self.assertEqual(len(self.req(self.history)),1)
+
+    def test_restore_deselect(self):
+        body=self.restore_impact()
+        saved=self.req(self.undo,'POST',dict(body,edits=[]))
+        self.assertFalse(saved['adjustedIds'])
+        self.assertEqual(self.req('/requirements/'+self.c['id'])['version'],2)
+

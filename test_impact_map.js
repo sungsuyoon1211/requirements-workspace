@@ -53,3 +53,13 @@ assert.equal(preview.depth.get('C'),2);
 assert(!preview.depth.has('D'));
 assert(!preview.rank.has('E'));
 console.log('Preview graph checks passed');
+
+const restored=context.changeGraph({id:'A',roots:['A','B'],rows,suggestions:[{source:'B',peer:'D'}]});
+assert.equal(restored.depth.get('B'),0);
+assert.equal(restored.depth.get('C'),1);
+assert.equal(restored.lines.find(e=>e.kind==='ai').a,'B');
+assert(!restored.depth.has('D'));
+assert.equal(context.changeGraph({id:'A',rows,blocked:{E:'충돌'},suggestions:[]}).rank.get('E'),1);
+console.log('Restore graph checks passed');
+const overlap=context.changeGraph({id:'A',roots:['A'],rows,suggestions:[{source:'A',peer:'B',conflict:'충돌'}]});
+assert(overlap.lines.some(e=>e.kind==='ai'&&e.type==='충돌'&&e.b==='B'));

@@ -116,14 +116,14 @@ async function renderBatchHistory(){
    list.replaceChildren();
    for(const g of visible){
     const panel=document.createElement('details');panel.className='panel change-group';panel.open=show&&!q?show===g.id:!list.childElementCount;
-    panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원':'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
+    panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원 '+(g.restoreIds||g.items).length+'건 · 연관 수정 '+(g.adjustedIds||[]).length+'건':'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
      '<div class="group-body formstack"><p>'+esc(g.proposal)+'</p>'+
      (admin?'<p class="help">선택한 요건에서 이 묶음이 바꾼 필드만 변경 전 내용으로 되돌립니다. 다른 필드는 유지하며 새 검토 버전으로 저장합니다. 이후 같은 항목을 수정했다면 개별 이력을 확인하세요.</p><div class="row"><button data-all>전체 선택</button><button data-clear>선택 해제</button></div>':'')+'</div>';
     list.append(panel);
     const body=$('.group-body',panel);
     for(const i of g.items){
      const row=document.createElement('section');row.className='change-option';
-     row.innerHTML='<div class="row spread"><label class="row">'+(admin?'<input type="checkbox" value="'+i.id+'" '+(i.blocked?'disabled':'')+'>':'')+'<strong>'+esc(i.title)+'</strong> · v'+i.before+' → v'+i.after+'</label><button data-history>개별 이력</button></div>'+
+     row.innerHTML='<div class="row spread"><label class="row">'+(admin?'<input type="checkbox" value="'+i.id+'" '+(i.blocked?'disabled':'')+'>':'')+'<strong>'+esc(i.title)+(g.adjustedIds?.includes(i.id)?' · 연관 수정':'')+'</strong> · v'+i.before+' → v'+i.after+'</label><button data-history>개별 이력</button></div>'+
       '<small>'+esc(i.id)+' · 현재 v'+i.current+' · '+esc(i.blocked||(i.current===i.after?'복원 가능':'다른 항목의 후속 수정 유지'))+'</small>'+
       i.fields.map(f=>'<strong>'+esc(fieldLabel(f.path))+'</strong><div class="before-after"><div>변경 전 · 복원할 내용<pre>'+esc(f.before||'미기재')+'</pre></div><div>변경 후<pre>'+esc(f.after)+'</pre></div></div>'+
        (f.current!==f.after?'<div>현재 내용<pre class="preserve-text">'+esc(f.current??'항목 없음')+'</pre></div>':'')).join('');
@@ -136,33 +136,92 @@ async function renderBatchHistory(){
     all.textContent=checks.length===g.items.length?'전체 선택':'복원 가능 항목 전체 선택 ('+checks.length+'건)';
     body.insertAdjacentHTML('beforeend','<label>복원 사유<input data-why placeholder="예시 · 고객 요청으로 기존 환불 기준 유지"></label><button class="primary" data-restore>선택 복원</button><p role="alert"></p>');
     const reason=$('[data-why]',body),restore=$('[data-restore]',body),error=$('[role=alert]',body);
+    restore.insertAdjacentHTML('beforebegin','<small>분석 시 복원안과 요건 요약을 연결된 AI에 보내며 사용량이 발생할 수 있습니다. 최종 승인 전에는 저장하지 않습니다.</small>');
     function update(){
      const n=checks.filter(c=>c.checked).length;
      for(const c of checks)c.closest('section').classList.toggle('chosen',c.checked);
      restore.disabled=!n||!reason.value.trim();
-     restore.textContent=(n===g.items.length?'전체':'선택')+' '+n+'건 복원';
+     restore.textContent=(n===g.items.length?'전체':'선택')+' '+n+'건 복원 전 분석';
     }
     all.onclick=()=>{checks.forEach(c=>c.checked=true);update()};
     clear.onclick=()=>{checks.forEach(c=>c.checked=false);update()};
     body.oninput=update;body.onchange=update;update();
-    restore.onclick=async()=>{
+    restore.onclick=()=>{
      const chosen=g.items.filter(i=>checks.some(c=>c.checked&&c.value===i.id));
-     if(!chosen.length||!reason.value.trim()||!confirm(chosen.map(i=>i.title+' · v'+i.current+' → v'+(i.current+1)).join('\n')+'\n\n'+chosen.length+'건을 변경 전 내용으로 복원할까요? 기존 승인본은 유지되고 재검수가 필요합니다.'))return;
-     const controls=[...body.querySelectorAll('input:not(:disabled),button:not(:disabled)')];
-     controls.forEach(el=>el.disabled=true);error.textContent='복원 중…';
-     let event;
-     try{
-      event=await api(url+'/'+g.id+'/restore','POST',{reason:reason.value.trim(),versions:Object.fromEntries(chosen.map(i=>[i.id,i.current]))});
-     }catch(err){controls.forEach(el=>el.disabled=false);error.textContent=err.message;return}
-     if(!box.isConnected)return;
-     focusedBatch=event.id;
-     try{await load();toast(chosen.length+'건 복원 완료'+(event.backupWarning?' · 자동 백업 실패':''))}
-     catch{error.textContent='복원 완료 · 화면을 새로고침하세요.'}
+     if(!chosen.length||!reason.value.trim())return;
+     reviewRestore(g,chosen,reason.value.trim(),url);
     };
    }
   }
   search.oninput=render;render();
   if(show)list.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
  }catch(e){msg.textContent=e.message}
+}
+
+
+async function reviewRestore(g,chosen,reason,url){
+ const dialog=document.createElement('dialog'),base=url+'/'+g.id;
+ const versions=Object.fromEntries(chosen.map(i=>[i.id,i.current]));
+ dialog.id='change-preview';
+ dialog.innerHTML='<div class="row spread"><h2>복원 전 영향 분석</h2><button data-close>닫기</button></div>'+
+  '<p>'+esc(g.id)+' · '+esc(reason)+'</p><p>복원 대상 · '+esc(chosen.map(i=>i.currentTitle).join(' / '))+'</p>'+
+  '<div role="status">복원안과 이후 변경된 요건을 비교하고 있습니다…</div><div data-graph></div><section class="batch-panel formstack"></section>';
+ document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+ $('[data-close]',dialog).onclick=()=>dialog.close();
+ const status=$('[role=status]',dialog),panel=$('.batch-panel',dialog);
+ try{
+  const data=await api(base+'/preview','POST',{versions});
+  if(!dialog.open)return;
+  const names=new Map(data.rows.map(r=>[r.id,r.title]));
+  const clashes=data.suggestions.filter(s=>s.conflict==='충돌');
+  const warnings=[...data.conflicts.map(c=>names.get(c.source)+' ↔ '+names.get(c.peer)+' · '+c.reason),
+   ...clashes.map(s=>names.get(s.source)+' → '+names.get(s.peer)+' · '+s.impact),
+   ...Object.entries(data.blocked).map(([id,v])=>names.get(id)+' · '+v)];
+  const incomplete=data.failed||data.rejected||data.total>data.aiCount;
+  status.innerHTML='<strong>후속 변경·신규 '+Object.keys(data.later).length+'건 · 충돌 검토 '+warnings.length+'건</strong>'+
+   warnings.map(w=>'<p role="alert">'+esc(w)+'</p>').join('')+
+   (incomplete?'<p role="alert">AI 분석이 불완전합니다. 충돌 여부를 직접 검토하세요.</p>':!warnings.length?'<p>분석 범위에서 충돌이 발견되지 않았습니다.</p>':'')+
+   '<p class="help">빨간 테두리는 충돌 검토가 필요한 관계입니다. 후속 변경 자체는 충돌을 의미하지 않습니다.</p>';
+  if(Object.keys(data.later).length){
+   status.insertAdjacentHTML('beforeend','<details><summary>후속 변경 요건 보기</summary>'+data.rows.filter(r=>r.id in data.later).map(r=>'<p>'+esc(r.title)+' · '+(data.later[r.id]?'v'+data.later[r.id]:'신규 또는 같은 시각 등록')+' → v'+r.version+'</p>').join('')+'</details>');
+  }
+  previewResult($('[data-graph]',dialog),data);
+  panel.innerHTML='<h3>복원 내용 확인</h3>'+chosen.map(i=>'<article class="change-option"><strong>'+esc(i.currentTitle)+' · v'+i.current+' → v'+(i.current+1)+'</strong>'+i.fields.map(f=>'<span>'+esc(fieldLabel(f.path))+'</span><div class="before-after"><div>현재<pre>'+esc(f.current)+'</pre></div><div>복원 후<pre>'+esc(f.before||'미기재')+'</pre></div></div>').join('')+'</article>').join('')+
+   '<h3>함께 수정할 연관 요건</h3><p>선택한 수정만 복원과 함께 새 검토 버전으로 저장합니다. 변경 후 문구를 직접 다듬을 수 있습니다.</p>';
+  if(data.suggestions.length>data.choices.length)panel.insertAdjacentHTML('beforeend','<p role="alert">위치가 불명확하거나 후속 수정 보호가 필요한 제안 등 '+(data.suggestions.length-data.choices.length)+'건은 개별 검토하세요.</p>');
+  if(!data.choices.length)panel.insertAdjacentHTML('beforeend','<p>일괄 수정 가능한 제안이 없습니다.</p>');
+  const controls=data.choices.map((c,index)=>{
+   const s=data.suggestions.find(x=>x.peer===c.id&&x.field===c.path[0]);
+   const row=document.createElement('article');row.className='change-option';
+   row.innerHTML='<label class="row"><input type="checkbox"><strong>'+esc(names.get(c.id))+' · '+esc(fieldLabel(c.path))+' · '+esc(s.conflict)+' / '+esc(c.risk)+'</strong></label>'+
+    '<p>'+esc(c.impact)+'</p><div class="before-after"><div>현재<pre>'+esc(c.before)+'</pre></div><label>변경 후<textarea rows="3"></textarea></label></div><small>재검수 · '+esc(c.check)+'</small>';
+   const input=$('textarea',row);input.value=c.after;panel.append(row);
+   return {row,index,input,id:c.id,check:$('input',row)};
+  });
+  panel.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" data-ack>충돌 경고와 미선택 항목을 검토했습니다.</label><button class="primary" data-commit></button><p role="alert" data-error></p>');
+  const commit=$('[data-commit]',panel),ack=$('[data-ack]',panel),error=$('[data-error]',panel);
+  const selected=()=>controls.filter(x=>x.check.checked);
+  function refresh(e){
+   if(e&&e.target!==ack)ack.checked=false;
+   for(const c of controls)c.row.classList.toggle('chosen',c.check.checked);
+   commit.textContent='복원 '+chosen.length+'건 · 연관 요건 수정 '+new Set(selected().map(x=>x.id)).size+'건 승인';
+   commit.disabled=!ack.checked;
+  }
+  panel.oninput=refresh;refresh();
+  commit.onclick=async()=>{
+   if(!ack.checked)return;
+   const edits=selected().map(x=>({index:x.index,after:x.input.value}));
+   const titles=[...new Set(selected().map(x=>names.get(x.id)))];
+   if(!confirm('복원 · '+chosen.map(i=>i.currentTitle).join(', ')+'\n연관 수정 · '+(titles.join(', ')||'없음')+'\n선택한 내용을 함께 저장할까요? 승인본은 유지되며 재검수가 필요합니다.'))return;
+   dialog.oncancel=e=>e.preventDefault();
+   const buttons=[...dialog.querySelectorAll('input,button,textarea,select')];buttons.forEach(x=>x.disabled=true);
+   let saved;
+   try{saved=await api(base+'/restore','POST',{versions,reason,token:data.token,edits})}
+   catch(e){dialog.oncancel=null;buttons.forEach(x=>x.disabled=false);error.textContent=e.message;return}
+   dialog.close();focusedBatch=saved.id;
+   try{await load();toast(commit.textContent+' 완료'+(saved.backupWarning?' · 자동 백업 실패':''))}
+   catch{toast('저장 완료 · 목록을 새로고침하세요.')}
+  };
+ }catch(e){status.textContent=e.message}
 }
 
