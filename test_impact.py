@@ -154,3 +154,57 @@ class Analysis(unittest.TestCase):
         self.req('/login','POST',dict(username='member',password='member-password-123'))
         self.req(self.approve,'POST',self.body,403)
 
+
+    def restore_plan(self):
+        self.batch_plan()
+        event=self.req(self.approve,'POST',self.body)
+        self.history='/projects/'+self.p['id']+'/batches'
+        self.undo=self.history+'/'+event['id']+'/restore'
+        self.versions={k:v[1] for k,v in event['versions'].items()}
+        self.restoreBody=dict(reason='이전 조건 유지',versions=self.versions)
+        return event
+
+    def test_restore_whole_and_replay(self):
+        event=self.restore_plan()
+        self.assertEqual(len(self.req(self.history)[0]['items']),2)
+        with patch.object(system.app,'markdown',side_effect=['ok',OSError('disk full')]):
+            self.req(self.undo,'POST',self.restoreBody,503)
+        self.assertEqual(len(self.req(self.history)),1)
+        saved=self.req(self.undo,'POST',self.restoreBody)
+        self.assertEqual(saved['restores'],event['id'])
+        self.req(self.undo,'POST',self.restoreBody,409)
+        for original in [self.a,self.b]:
+            versions=self.req('/requirements/'+original['id']+'/history')
+            self.assertEqual(versions[0]['expected'],original['expected'])
+            self.assertEqual(versions[0]['status'],'검토')
+            self.assertEqual(versions[0]['version'],original['version']+2)
+            self.assertEqual(versions[0]['batchChange']['fields'][0]['before'],versions[1]['expected'])
+        self.assertEqual(len(self.req(self.history)),2)
+
+    def test_partial_restore(self):
+        self.restore_plan()
+        a,b=self.a['id'],self.b['id']
+        self.req(self.undo,'POST',dict(reason='복원',versions={b:2}))
+        self.assertEqual(self.req('/requirements/'+b)['expected'],self.b['expected'])
+        current=self.req('/requirements/'+a)
+        self.assertEqual(current['expected'],'24시간 후 취소')
+        self.req('/requirements/'+a,'PUT',dict(current,title='이후 제목'))
+        self.req(self.undo,'POST',dict(reason='복원',versions={a:4}))
+        latest=self.req('/requirements/'+a)
+        self.assertEqual(latest['title'],'이후 제목')
+        self.assertEqual(latest['expected'],self.a['expected'])
+
+    def test_restore_conflict_and_roles(self):
+        self.restore_plan()
+        a,b=self.a['id'],self.b['id']
+        self.req(self.undo,'POST',dict(reason='복원',versions={self.c['id']:1}),400)
+        self.req(self.undo,'POST',dict(reason='',versions=self.versions),400)
+        current=self.req('/requirements/'+a)
+        self.req('/requirements/'+a,'PUT',dict(current,expected='추가 변경'))
+        self.versions[a]=4
+        self.req(self.undo,'POST',self.restoreBody,409)
+        self.assertEqual(self.req('/requirements/'+b)['version'],2)
+        self.req('/users','POST',dict(username='member',name='일반',role='member',password='member-password-123'))
+        self.req('/login','POST',dict(username='member',password='member-password-123'))
+        self.req(self.undo,'POST',dict(reason='복원',versions={b:2}),403)
+

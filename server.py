@@ -553,6 +553,15 @@ class Handler(BaseHTTPRequestHandler):
         scoped=re.match(r'/api/projects/(PRJ-[A-F0-9]{12})(?:/|$)',path)
         if scoped:
             store.authorize(scoped[1],user,self.command!='GET')
+        batches=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/batches(?:/(CHG-[A-F0-9]{16})/restore)?',path)
+        if batches:
+            pid,bid=batches.groups()
+            if not bid and self.command=='GET':
+                return self.send(change_batch.history(store,user,pid,Problem))
+            if bid and self.command=='POST':
+                self.admin(user)
+                return self.send(change_batch.restore(store,user,pid,bid,body,Problem,atomic_json,markdown,now))
+            raise Problem('요청 방식을 확인하세요.',405)
         preview=re.fullmatch(r'/api/projects/(PRJ-[A-F0-9]{12})/impact/(REQ-[A-F0-9]{12})/preview',path)
         if preview and self.command=='POST':
             result=impact_analysis.preview(store,user,preview[1],preview[2],body,Problem)
