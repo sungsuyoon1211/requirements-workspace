@@ -119,6 +119,10 @@ async function renderBatchHistory(){
     panel.innerHTML='<summary><span class="pill">'+(g.restores?'복원 '+(g.restoreIds||g.items).length+'건 · 연관 수정 '+(g.adjustedIds||[]).length+'건'+(g.mergeIds?.length?' · AI 병합 '+g.mergeIds.length+'건':'')+(g.keptIds?.length?' · 유지 '+g.keptIds.length+'건':''):'일괄 수정')+'</span> <strong>'+esc(g.reason)+'</strong> · 요건 '+g.items.length+'건<p>'+esc(g.id)+' · '+esc(g.by)+' · '+esc(new Date(g.at).toLocaleString())+'</p><small>'+esc(g.items.map(i=>i.title).join(' · '))+'</small></summary>'+
      '<div class="group-body formstack"><p>'+esc(g.proposal)+'</p>'+(g.keptTitles?.length?'<p>현재 유지 · '+esc(g.keptTitles.join(' / '))+'</p>':'')+
      (admin?'<p class="help">선택한 요건에서 이 묶음이 바꾼 필드만 변경 전 내용으로 되돌립니다. 다른 필드는 유지하며 새 검토 버전으로 저장합니다. 같은 항목이 이후 수정됐다면 분석 화면에서 유지·복원·AI 병합을 선택하세요.</p><div class="row"><button data-all>전체 선택</button><button data-clear>선택 해제</button></div>':'')+'</div>';
+    if(g.selectionReview?.total){
+     const review=g.selectionReview;
+     $('.group-body',panel).insertAdjacentHTML('afterbegin','<p>승인 당시 AI 분석 '+review.aiCount+' / '+review.total+'건 · AI 충돌 '+review.clashes+'건 · 등록된 충돌 관계 '+review.recorded+'건'+(review.rejected||review.aiCount<review.total?' · 일부 미분석':'')+'</p>');
+    }
     list.append(panel);
     const body=$('.group-body',panel);
     for(const i of g.items){
@@ -136,7 +140,7 @@ async function renderBatchHistory(){
     all.textContent=checks.length===g.items.length?'전체 선택':'복원 가능 항목 전체 선택 ('+checks.length+'건)';
     body.insertAdjacentHTML('beforeend','<label>복원 사유<input data-why placeholder="예시 · 고객 요청으로 기존 환불 기준 유지"></label><button class="primary" data-restore>선택 복원</button><p role="alert"></p>');
     const reason=$('[data-why]',body),restore=$('[data-restore]',body),error=$('[role=alert]',body);
-    restore.insertAdjacentHTML('beforebegin','<small>분석 시 복원안과 요건 요약을 연결된 AI에 보내며 사용량이 발생할 수 있습니다. 최종 승인 전에는 저장하지 않습니다.</small>');
+    restore.insertAdjacentHTML('beforebegin','<small>최초 분석과 선택 변경 시 복원안과 요건 요약을 연결된 AI에 보내며 사용량이 발생할 수 있습니다. 최종 승인 전에는 저장하지 않습니다.</small>');
     function update(){
      const n=checks.filter(c=>c.checked).length;
      for(const c of checks)c.closest('section').classList.toggle('chosen',c.checked);
@@ -173,26 +177,14 @@ async function reviewRestore(g,chosen,reason,url){
   const data=await api(base+'/preview','POST',{versions});
   if(!dialog.open)return;
   const names=new Map(data.rows.map(r=>[r.id,r.title]));
-  const clashes=data.suggestions.filter(s=>s.conflict==='충돌');
-  const warnings=[...data.conflicts.map(c=>names.get(c.source)+' ↔ '+names.get(c.peer)+' · '+c.reason),
-   ...clashes.map(s=>names.get(s.source)+' → '+names.get(s.peer)+' · '+s.impact),
-   ...Object.entries(data.blocked).map(([id,v])=>names.get(id)+' · '+v)];
-  const incomplete=data.failed||data.rejected||data.total>data.aiCount;
-  status.innerHTML='<strong>후속 변경·신규 '+Object.keys(data.later).length+'건 · 충돌 검토 '+warnings.length+'건</strong>'+
-   warnings.map(w=>'<p role="alert">'+esc(w)+'</p>').join('')+
-   (incomplete?'<p role="alert">AI 분석이 불완전합니다. 충돌 여부를 직접 검토하세요.</p>':!warnings.length?'<p>분석 범위에서 충돌이 발견되지 않았습니다.</p>':'')+
-   '<p class="help">빨간 테두리는 충돌 검토가 필요한 관계입니다. 후속 변경 자체는 충돌을 의미하지 않습니다.</p>';
-  if(Object.keys(data.later).length){
-   status.insertAdjacentHTML('beforeend','<details><summary>후속 변경 요건 보기</summary>'+data.rows.filter(r=>r.id in data.later).map(r=>'<p>'+esc(r.title)+' · '+(data.later[r.id]?'v'+data.later[r.id]:'신규 또는 같은 시각 등록')+' → v'+r.version+'</p>').join('')+'</details>');
-  }
-  previewResult($('[data-graph]',dialog),data);
-  panel.innerHTML='<h3>요건별 해결 방법</h3><p>충돌이 있으면 현재 내용을 기본으로 유지합니다. 그래프는 전체 복원 가정에 따른 분석입니다. 선택 조합에 따라 영향이 달라질 수 있습니다.</p>';
+  const graph=$('[data-graph]',dialog);
+  panel.innerHTML='<h3>요건별 해결 방법</h3><p>충돌 시 현재 유지가 기본입니다. 아래 병합안은 최초 분석에서 제안된 내용입니다. 선택을 바꾸면 최종 문구로 관계도와 충돌을 다시 분석합니다.</p>';
   const modes={keep:'현재 내용 유지',restore:'이전 내용 복원',merge:'AI 제안 내용으로 병합'};
   const selectors=Object.entries(data.cards).map(([id,card])=>{
    const row=document.createElement('article');row.className='change-option';
    const changes=new Map([...card.restore,...card.merge].map(x=>[JSON.stringify(x.path),x]));
    const compare=(list,path,original)=>list.find(x=>JSON.stringify(x.path)===path)?.after??original;
-   row.innerHTML='<strong>'+esc(names.get(id))+' · '+esc(id)+(card.conflict?' · 충돌 검토':'')+'</strong>'+
+   row.innerHTML='<strong>'+esc(names.get(id))+' · '+esc(id)+(card.conflict?' · 최초 충돌 검토':'')+'</strong>'+
     [...changes].map(([path,f])=>'<span>'+esc(fieldLabel(f.path))+'</span><div class="before-after resolution">'+
      '<div>현재<pre>'+esc(f.before||'미기재')+'</pre></div>'+
      (card.restore.length?'<div>이전'+(card.prior?' v'+card.prior:'')+'<pre>'+esc(compare(card.restore,path,f.before)||'미기재')+'</pre></div>':'')+
@@ -220,27 +212,70 @@ async function reviewRestore(g,chosen,reason,url){
   panel.insertAdjacentHTML('beforeend','<label class="row"><input type="checkbox" data-ack>충돌 경고와 미선택 항목을 검토했습니다.</label><button class="primary" data-commit></button><p role="alert" data-error></p>');
   const commit=$('[data-commit]',panel),ack=$('[data-ack]',panel),error=$('[data-error]',panel);
   const selected=()=>controls.filter(x=>x.check.checked);
-  function refresh(e){
-   if(e&&e.target!==ack)ack.checked=false;
+  panel.insertBefore(document.createElement('div'),ack.closest('label')).innerHTML='<p data-live aria-live="polite"></p><button type="button" data-view-result>관계도 확인</button> <button type="button" data-retry>다시 분석</button>';
+  const live=$('[data-live]',panel),retry=$('[data-retry]',panel);
+  $('[data-view-result]',panel).onclick=()=>status.scrollIntoView({block:'start'});
+  const selection=()=>({versions,token:data.token,decisions:decisions(),edits:selected().map(x=>({index:x.index,after:x.input.value}))});
+  let timer,sequence=0,receipt=null;
+  dialog.onclose=()=>{clearTimeout(timer);sequence++;dialog.remove()};
+  function refresh(){
    for(const c of controls)c.row.classList.toggle('chosen',c.check.checked);
    const picks=decisions(),values=Object.values(picks);
    for(const {id,row} of selectors)row.classList.toggle('chosen',picks[id]!=='keep');
    commit.textContent=Object.keys(modes).map((v,i)=>['유지','복원','AI 병합'][i]+' '+values.filter(x=>x===v).length+'건').join(' · ')+
     ' · 연관 수정 '+new Set(selected().map(x=>x.id)).size+'건 승인';
-   commit.disabled=!ack.checked||(!selected().length&&values.every(x=>x==='keep'));
+   ack.disabled=!receipt;commit.disabled=!receipt||!ack.checked||(!selected().length&&values.every(x=>x==='keep'));
   }
-  panel.oninput=refresh;refresh();
+  function queue(){
+   const seq=++sequence,body=selection();
+   clearTimeout(timer);receipt=null;ack.checked=false;error.textContent='';refresh();
+   const empty=!body.edits.length&&Object.values(body.decisions).every(x=>x==='keep');
+   graph.replaceChildren();
+   status.textContent=live.textContent=empty?'모두 현재 유지 중입니다. 적용할 변경이 없습니다.':'선택 조합의 영향과 충돌을 다시 분석하고 있습니다…';
+   retry.disabled=true;
+   if(empty)return;
+   timer=setTimeout(async()=>{
+    try{
+     const result=await api(base+'/preview','POST',{...body,sequence:seq});
+     if(seq!==sequence||!dialog.open)return;
+     const rows=data.rows.map(r=>({...r,title:result.titles[r.id]??r.title}));
+     const name=id=>result.titles[id]??names.get(id);
+     const conflicts=result.suggestions.filter(s=>s.conflict==='충돌');
+     const incomplete=result.failed||result.rejected||result.aiCount<result.total;
+     const summary='선택 조합 · 변경 '+result.roots.length+'건 · AI 영향 '+new Set(result.suggestions.map(s=>s.peer)).size+'건 · AI 충돌 '+conflicts.length+'건 · 등록된 충돌 관계 '+result.recorded.length+'건';
+     live.textContent=summary+(incomplete?' · AI 분석이 불완전합니다. 직접 검토하세요.':'');
+     status.innerHTML='<strong>'+esc(live.textContent)+'</strong>'+
+      conflicts.map(s=>'<p role="alert">'+esc(name(s.source)+' → '+name(s.peer)+' · '+s.impact)+'</p>').join('')+
+      result.recorded.map(c=>'<p>'+esc('등록된 관계 · '+name(c.source)+' ↔ '+name(c.peer)+' · '+c.reason)+'</p>').join('')+
+      '<p class="help">등록된 충돌 관계는 기존 기록입니다. 빨간색은 이번 조합에서 AI가 감지한 충돌입니다.</p>';
+     if(Object.keys(data.later).length)status.insertAdjacentHTML('beforeend','<details><summary>후속 변경 요건 보기</summary>'+rows.filter(r=>r.id in data.later).map(r=>'<p>'+esc(r.title)+' · '+(data.later[r.id]?'v'+data.later[r.id]:'신규 또는 같은 시각 등록')+' → v'+r.version+'</p>').join('')+'</details>');
+     previewResult(graph,{...result,rows,later:data.later});
+     receipt=result.receipt;
+    }catch(e){
+     if(seq!==sequence||!dialog.open)return;
+     status.textContent=live.textContent='재분석 실패 · '+e.message;
+    }finally{
+     if(seq===sequence){retry.disabled=false;refresh()}
+    }
+   },400);
+  }
+  retry.onclick=queue;
+  panel.oninput=e=>{
+   if(e.target===ack||controls.some(c=>c.input===e.target&&!c.check.checked))refresh();
+   else queue();
+  };
+  queue();
   commit.onclick=async()=>{
    if(commit.disabled)return;
-   const edits=selected().map(x=>({index:x.index,after:x.input.value}));
+
    const titles=[...new Set(selected().map(x=>names.get(x.id)))];
    const summary=Object.entries(decisions()).map(([id,v])=>modes[v]+' · '+names.get(id)).join('\n');
-   if(!confirm(summary+'\n연관 수정 · '+(titles.join(', ')||'없음')+'\n선택한 결과를 함께 저장할까요? 변경된 요건은 재검수가 필요합니다.'))return;
+   if(!confirm(live.textContent+'\n'+summary+'\n연관 수정 · '+(titles.join(', ')||'없음')+'\n선택한 결과를 함께 저장할까요? 변경된 요건은 재검수가 필요합니다.'))return;
    dialog.oncancel=e=>e.preventDefault();
    const buttons=[...dialog.querySelectorAll('input:enabled,button:enabled,textarea:enabled,select:enabled')];buttons.forEach(x=>x.disabled=true);
    let saved;
-   try{saved=await api(base+'/restore','POST',{versions,reason,token:data.token,edits,decisions:decisions()})}
-   catch(e){dialog.oncancel=null;buttons.forEach(x=>x.disabled=false);error.textContent=e.message;return}
+   try{saved=await api(base+'/restore','POST',{...selection(),reason,receipt})}
+   catch(e){dialog.oncancel=null;buttons.forEach(x=>x.disabled=false);receipt=null;ack.checked=false;refresh();error.textContent=e.message;return}
    dialog.close();focusedBatch=saved.id;
    try{await load();toast(commit.textContent+' 완료'+(saved.backupWarning?' · 자동 백업 실패':''))}
    catch{toast('저장 완료 · 목록을 새로고침하세요.')}
