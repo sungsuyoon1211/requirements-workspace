@@ -285,11 +285,21 @@ class Analysis(unittest.TestCase):
         self.assertEqual(bool(data['cards'][a]['merge']),configured)
         return dict(self.restoreBody,token=data['token'],decisions={a:'merge',b:'keep'})
 
+    def recheck(self,body,sequence=1,suggestions=None):
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=suggestions or [])) as model:
+            result=self.req(self.undo.replace('/restore','/preview'),'POST',dict(body,sequence=sequence))
+        body['receipt']=result['receipt']
+        return result,model.call_args.args[2]
+
     def test_resolve_merge_and_keep(self):
         body=self.conflict_plan()
         a,b=self.a['id'],self.b['id']
         for bad in [{a:'merge'},{a:'keep',b:'keep'},{a:'restore',b:'merge'},{a:'other',b:'keep'}]:
             self.req(self.undo,'POST',dict(body,decisions=bad),400)
+        self.req(self.undo,'POST',body,409)
+        result,ctx=self.recheck(body)
+        self.assertEqual(ctx['peers'][a]['expected'],'팀장 승인과 본인 확인 후 취소')
+        self.assertNotIn(b,result['roots'])
         saved=self.req(self.undo,'POST',body)
         self.assertEqual((saved['mergeIds'],saved['keptIds'],saved['restoreIds']),([a],[b],[]))
         self.assertEqual(self.req('/requirements/'+b)['version'],2)
@@ -302,6 +312,10 @@ class Analysis(unittest.TestCase):
         body=self.conflict_plan(False)
         self.req(self.undo,'POST',body,400)
         body['decisions'][self.a['id']]='restore'
+        with patch.object(ai_guide,'status',return_value=dict(configured=False)):
+            result=self.req(self.undo.replace('/restore','/preview'),'POST',dict(body,sequence=1))
+        self.assertEqual(result['aiCount'],0)
+        body['receipt']=result['receipt']
         self.req(self.undo,'POST',body)
         self.assertEqual(self.req('/requirements/'+self.a['id'])['expected'],self.a['expected'])
 
@@ -310,6 +324,58 @@ class Analysis(unittest.TestCase):
         a,b,c=self.a['id'],self.b['id'],self.c['id']
         body.update(decisions={a:'restore',b:'keep',c:'merge'})
         self.req(self.undo,'POST',body,409)
-        saved=self.req(self.undo,'POST',dict(body,edits=[]))
+        body['edits']=[]
+        suggestion=dict(source=a,peer=c,field='expected',quote='취소 후 즉시 복구',change=self.a['expected'],
+                        conflict='충돌',risk='높음',impact='시점 충돌',revision='확인 후 복구',check='검수')
+        result,ctx=self.recheck(body,1,[suggestion])
+        self.assertEqual(result['clashes'],1)
+        self.assertEqual(set(result['roots']),{a,c})
+        self.assertEqual(ctx['peers'][c]['expected'],'취소 후 즉시 복구')
+        self.assertEqual(ctx['peers'][b]['expected'],'취소 시 24시간 후 환불')
+        self.assertEqual(ctx['final'][a]['expected'],self.a['expected'])
+        self.assertEqual(len(self.req(self.history)),1)
+        old=dict(body)
+        other=dict(body,decisions={a:'keep',b:'restore',c:'keep'})
+        self.req(self.undo,'POST',other,409)
+        result,ctx=self.recheck(other,2)
+        self.assertEqual(result['roots'],[b])
+        self.assertFalse(result['suggestions'])
+        self.req(self.undo,'POST',old,409)
+        self.req(self.review,'POST',dict(old,sequence=1),409)
+        self.recheck(body,3)
+        saved=self.req(self.undo,'POST',body)
+        self.assertEqual(saved['selectionReview']['clashes'],0)
         self.assertEqual((saved['restoreIds'],saved['keptIds'],saved['mergeIds']),([a],[b],[c]))
         self.assertEqual(self.req('/requirements/'+c)['expected'],'취소 후 즉시 복구')
+
+    def test_combo_stale_version(self):
+        body=self.restore_impact()
+        body.update(decisions={k:'restore' for k in self.versions})
+        body['decisions'][self.c['id']]='keep'
+        body['edits']=[]
+        result,_=self.recheck(body)
+        self.assertTrue(result['receipt'])
+        self.req('/requirements/'+self.c['id'],'PUT',dict(self.c,title='후속 수정'))
+        self.req(self.undo,'POST',body,409)
+        self.req(self.review,'POST',dict(body,sequence=2),409)
+        self.assertEqual(len(self.req(self.history)),1)
+
+    def test_combo_custom_edit_and_replay(self):
+        self.restore_plan()
+        a,b,c=self.a['id'],self.b['id'],self.c['id']
+        self.review=self.undo.replace('/restore','/preview')
+        item=self.req('/requirements/'+c)
+        suggestion=dict(source=a,peer=c,field='expected',quote=item['expected'],
+            change=self.a['expected'],conflict='검토',risk='중간',impact='재고 시점',revision='승인 직후 복구',check='복구 확인')
+        with patch.object(ai_guide,'status',return_value=dict(configured=True)),patch.object(ai_guide,'call_model',return_value=dict(suggestions=[suggestion])):
+            plan=self.req(self.review,'POST',self.restoreBody)
+        body=dict(self.restoreBody,token=plan['token'],decisions={a:'restore',b:'keep'},
+                  edits=[dict(index=0,after='팀장 승인 직후 재고 복구')])
+        result,ctx=self.recheck(body)
+        self.assertEqual(ctx['final'][c]['expected'],body['edits'][0]['after'])
+        self.assertEqual(result['decisions'][c],'edit')
+        self.req(self.undo,'POST',dict(body,edits=[dict(index=0,after='다른 문구')]),409)
+        self.req(self.undo,'POST',dict(body,edits=[]),409)
+        saved=self.req(self.undo,'POST',body)
+        self.assertEqual(saved['adjustedIds'],[c])
+        self.assertEqual(self.req('/requirements/'+c)['expected'],body['edits'][0]['after'])

@@ -63,3 +63,10 @@ assert.equal(context.changeGraph({id:'A',rows,blocked:{E:'충돌'},suggestions:[
 console.log('Restore graph checks passed');
 const overlap=context.changeGraph({id:'A',roots:['A'],rows,suggestions:[{source:'A',peer:'B',conflict:'충돌'}]});
 assert(overlap.lines.some(e=>e.kind==='ai'&&e.type==='충돌'&&e.b==='B'));
+
+const mixed=context.changeGraph({id:'A',roots:['A','D'],rows,decisions:{A:'restore',D:'merge',E:'keep'},
+ suggestions:[{source:'D',peer:'E',conflict:'충돌'}]});
+assert.equal(mixed.depth.get('D'),0);
+assert.equal(mixed.rank.get('E'),1);
+assert(mixed.lines.some(e=>e.a==='D'&&e.b==='E'&&e.type==='충돌'));
+console.log('Mixed selection checks passed');
